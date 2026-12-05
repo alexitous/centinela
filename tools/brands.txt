@@ -1,0 +1,239 @@
+# dominio[,dominio2...] | Nombre | alias1;alias2   (assetlinks.json se consulta en cada dominio)
+whatsapp.com,www.whatsapp.com | WhatsApp | WhatsApp Messenger;WhatsApp Business;WA Business
+instagram.com,www.instagram.com | Instagram
+facebook.com,www.facebook.com,m.facebook.com | Facebook | Facebook Lite
+messenger.com,www.messenger.com | Messenger
+threads.net,www.threads.net,threads.com,www.threads.com | Threads
+telegram.org,t.me | Telegram
+signal.org | Signal
+tiktok.com,www.tiktok.com | TikTok | TikTok Lite
+snapchat.com,www.snapchat.com | Snapchat
+x.com,twitter.com | Twitter
+linkedin.com,www.linkedin.com | LinkedIn
+pinterest.com,www.pinterest.com | Pinterest
+reddit.com,www.reddit.com | Reddit
+discord.com | Discord
+twitch.tv,www.twitch.tv | Twitch
+youtube.com,www.youtube.com | YouTube | YouTube Music
+google.com,www.google.com,accounts.google.com | Google | Google Play Store;Play Store;Google Play;Google Chrome;Chrome;Gmail;Google Maps;Google Fotos;Google Photos;Google Drive;Google Wallet;Google Authenticator
+netflix.com,www.netflix.com | Netflix
+spotify.com,open.spotify.com,accounts.spotify.com | Spotify
+amazon.com,www.amazon.com,amazon.es,www.amazon.es | Amazon | Amazon Shopping;Amazon Compras
+primevideo.com,www.primevideo.com | Prime Video | Amazon Prime Video
+disneyplus.com,www.disneyplus.com | Disney+ | Disney Plus
+max.com,www.max.com,hbomax.com,www.hbomax.com | HBO Max | Max
+paypal.com,www.paypal.com | PayPal
+revolut.com,www.revolut.com | Revolut
+wise.com | Wise
+n26.com,app.n26.com | N26
+binance.com,www.binance.com,app.binance.com | Binance
+coinbase.com,www.coinbase.com | Coinbase | Coinbase Wallet
+kraken.com,www.kraken.com | Kraken
+crypto.com | Crypto.com
+metamask.io,metamask.app.link,link.metamask.io | MetaMask
+trustwallet.com,link.trustwallet.com | Trust Wallet | Trust
+bybit.com,www.bybit.com | Bybit
+okx.com,www.okx.com | OKX
+kucoin.com,www.kucoin.com | KuCoin
+blockchain.com,login.blockchain.com | Blockchain.com
+ledger.com,www.ledger.com | Ledger Live | Ledger
+phantom.app,phantom.com | Phantom
+bit2me.com | Bit2Me
+uber.com,www.uber.com,m.uber.com | Uber | Uber Eats
+bolt.eu | Bolt
+cabify.com | Cabify
+free-now.com | FREENOW
+airbnb.com,www.airbnb.com,www.airbnb.es | Airbnb
+booking.com,www.booking.com | Booking.com | Booking
+tripadvisor.com,www.tripadvisor.com,www.tripadvisor.es | Tripadvisor
+skyscanner.net,www.skyscanner.net,www.skyscanner.es | Skyscanner
+ryanair.com,www.ryanair.com | Ryanair
+vueling.com,www.vueling.com | Vueling
+iberia.com,www.iberia.com | Iberia
+renfe.com,www.renfe.com,venta.renfe.com | Renfe
+blablacar.es,www.blablacar.es,www.blablacar.com | BlaBlaCar
+glovoapp.com | Glovo
+just-eat.es,www.just-eat.es | Just Eat
+deliveroo.es,deliveroo.co.uk | Deliveroo
+aliexpress.com,www.aliexpress.com,es.aliexpress.com | AliExpress
+ebay.com,www.ebay.com,www.ebay.es | eBay
+shein.com,www.shein.com,es.shein.com | SHEIN
+temu.com,www.temu.com | Temu
+wallapop.com,es.wallapop.com | Wallapop
+vinted.es,www.vinted.es,www.vinted.com | Vinted
+zalando.es,www.zalando.es | Zalando
+zara.com,www.zara.com | Zara
+elcorteingles.es,www.elcorteingles.es | El Corte Inglés
+mercadona.es,www.mercadona.es,tienda.mercadona.es | Mercadona
+carrefour.es,www.carrefour.es | Carrefour
+lidl.es,www.lidl.es | Lidl | Lidl Plus
+ikea.com,www.ikea.com | IKEA
+decathlon.es,www.decathlon.es | Decathlon
+mediamarkt.es,www.mediamarkt.es | MediaMarkt
+pccomponentes.com,www.pccomponentes.com | PcComponentes
+milanuncios.com,www.milanuncios.com | Milanuncios
+idealista.com,www.idealista.com | idealista
+fotocasa.es,www.fotocasa.es | Fotocasa
+infojobs.net,www.infojobs.net | InfoJobs
+microsoft.com,www.microsoft.com,login.microsoftonline.com,login.live.com | Microsoft | Microsoft Authenticator;Outlook;Microsoft Outlook;Microsoft Teams;OneDrive;Microsoft 365
+office.com,www.office.com,outlook.live.com,outlook.office.com | Microsoft 365 | Office
+teams.microsoft.com,teams.live.com | Teams
+skype.com,www.skype.com,join.skype.com | Skype
+github.com | GitHub
+dropbox.com,www.dropbox.com | Dropbox
+zoom.us | Zoom
+slack.com,app.slack.com | Slack
+notion.so,www.notion.so | Notion
+adobe.com,www.adobe.com | Adobe | Adobe Acrobat
+canva.com,www.canva.com | Canva
+duolingo.com,www.duolingo.com | Duolingo
+chatgpt.com,chat.openai.com,openai.com | ChatGPT
+claude.ai | Claude
+tinder.com | Tinder
+bumble.com | Bumble
+badoo.com | Badoo
+strava.com,www.strava.com | Strava
+shazam.com,www.shazam.com | Shazam
+soundcloud.com | SoundCloud
+deezer.com,www.deezer.com | Deezer
+dazn.com,www.dazn.com | DAZN
+movistar.es,www.movistar.es | Movistar | Mi Movistar
+movistarplus.es,ver.movistarplus.es | Movistar Plus+ | Movistar Plus
+vodafone.es,www.vodafone.es,m.vodafone.es | Vodafone | Mi Vodafone
+orange.es,www.orange.es | Orange | Mi Orange
+yoigo.com,www.yoigo.com | Yoigo | Mi Yoigo
+masmovil.es,www.masmovil.es | MásMóvil
+digimobil.es,www.digimobil.es | DIGI | Mi DIGI
+pepephone.com,www.pepephone.com | Pepephone
+o2online.es | O2
+jazztel.com,www.jazztel.com | Jazztel
+simyo.es,www.simyo.es | Simyo
+lowi.es,www.lowi.es | Lowi
+bbva.es,www.bbva.es,bbva.com,www.bbva.com,movil.bbva.es | BBVA | BBVA España
+bancosantander.es,www.bancosantander.es,santander.com,www.santander.com | Santander | Banco Santander
+caixabank.es,www.caixabank.es,caixabank.com | CaixaBank | CaixaBankNow;CaixaBank Sign
+imagin.com,www.imagin.com | imagin
+bancsabadell.com,www.bancsabadell.com | Banco Sabadell | Sabadell
+bankinter.com,www.bankinter.com | Bankinter
+ing.es,www.ing.es,ing.ingdirect.es | ING | ING España
+unicajabanco.es,www.unicajabanco.es | Unicaja | Unicaja Banco
+abanca.com,www.abanca.com | ABANCA
+kutxabank.es,www.kutxabank.es,portal.kutxabank.es | Kutxabank
+ibercaja.es,www.ibercaja.es | Ibercaja
+cajamar.es,www.cajamar.es,www.grupocooperativocajamar.es | Cajamar
+openbank.es,www.openbank.es | Openbank
+evobanco.com,www.evobanco.com | EVO Banco
+bancamarch.es,www.bancamarch.es | Banca March
+laboralkutxa.com,www.laboralkutxa.com | LABORAL Kutxa
+ruralvia.com,www.ruralvia.com | ruralvía | Ruralvia
+eurocajarural.es | Eurocaja Rural
+myinvestor.es | MyInvestor
+traderepublic.com,app.traderepublic.com | Trade Republic
+bizum.es | Bizum
+wizink.es,www.wizink.es | WiZink
+cetelem.es,www.cetelem.es | Cetelem
+cofidis.es,www.cofidis.es | Cofidis
+triodos.es,www.triodos.es | Triodos
+pibank.es,www.pibank.es | Pibank
+deutsche-bank.es,www.deutsche-bank.es | Deutsche Bank
+chase.com,www.chase.com,secure.chase.com | Chase
+bankofamerica.com,www.bankofamerica.com | Bank of America
+wellsfargo.com,www.wellsfargo.com,connect.secure.wellsfargo.com | Wells Fargo
+citi.com,www.citi.com,online.citi.com | Citi
+hsbc.com,www.hsbc.co.uk,www.hsbc.com | HSBC
+barclays.co.uk,www.barclays.co.uk | Barclays
+lloydsbank.com,www.lloydsbank.com | Lloyds
+natwest.com,www.natwest.com | NatWest
+monzo.com | Monzo
+starlingbank.com,www.starlingbank.com | Starling
+boursorama.com,www.boursorama.com,clients.boursobank.com | BoursoBank
+credit-agricole.fr,www.credit-agricole.fr | Crédit Agricole
+ing.de,www.ing.de | ING Deutschland
+ing.nl,www.ing.nl | ING Nederland
+rabobank.nl,www.rabobank.nl | Rabobank
+intesasanpaolo.com,www.intesasanpaolo.com | Intesa Sanpaolo
+unicredit.it,www.unicredit.it | UniCredit
+poste.it,www.poste.it | Poste Italiane
+millenniumbcp.pt | Millennium bcp
+nubank.com.br,nubank.com.br | Nubank
+itau.com.br,www.itau.com.br | Itaú
+bancolombia.com,www.bancolombia.com | Bancolombia
+bbva.mx,www.bbva.mx | BBVA México
+mercadopago.com,www.mercadopago.com,www.mercadopago.com.ar | Mercado Pago
+mercadolibre.com,www.mercadolibre.com,www.mercadolibre.com.ar,www.mercadolibre.com.mx | Mercado Libre
+klarna.com,www.klarna.com,app.klarna.com | Klarna
+venmo.com | Venmo
+cash.app | Cash App
+westernunion.com,www.westernunion.com | Western Union
+skrill.com,www.skrill.com | Skrill
+payoneer.com | Payoneer
+correos.es,www.correos.es | Correos
+dhl.com,www.dhl.com | DHL
+fedex.com,www.fedex.com | FedEx
+ups.com,www.ups.com | UPS
+seur.com,www.seur.com | SEUR
+mrw.es,www.mrw.es | MRW
+gls-spain.es | GLS
+agenciatributaria.gob.es,sede.agenciatributaria.gob.es | Agencia Tributaria
+seg-social.es,www.seg-social.es,portal.seg-social.gob.es | Seguridad Social | Importass
+dgt.es,www.dgt.es,sede.dgt.gob.es,midgt.dgt.gob.es | miDGT | DGT
+clave.gob.es | Cl@ve | Clave
+sepe.es,www.sepe.es | SEPE
+store.steampowered.com,steamcommunity.com,steampowered.com | Steam
+epicgames.com,www.epicgames.com,store.epicgames.com | Epic Games
+roblox.com,www.roblox.com | Roblox
+playstation.com,www.playstation.com | PlayStation | PlayStation App
+xbox.com,www.xbox.com | Xbox
+supercell.com,link.clashroyale.com,link.clashofclans.com,link.brawlstars.com | Supercell | Clash Royale;Clash of Clans;Brawl Stars
+samsung.com,www.samsung.com,account.samsung.com | Samsung
+proton.me,account.proton.me,mail.proton.me | Proton | Proton Mail;Proton VPN
+nordvpn.com | NordVPN
+expressvpn.com,www.expressvpn.com | ExpressVPN
+1password.com,my.1password.com | 1Password
+bitwarden.com,vault.bitwarden.com | Bitwarden
+lastpass.com | LastPass
+dashlane.com,app.dashlane.com | Dashlane
+yahoo.com,mail.yahoo.com,login.yahoo.com | Yahoo | Yahoo Mail
+vk.com | VK
+line.me | LINE
+viber.com,www.viber.com,invite.viber.com | Viber
+opera.com,www.opera.com | Opera
+mozilla.org,www.mozilla.org,firefox.com,www.firefox.com | Firefox
+brave.com | Brave
+duckduckgo.com | DuckDuckGo
+etsy.com,www.etsy.com | Etsy
+shopify.com,shop.app | Shop
+alipay.com,www.alipay.com | Alipay
+paytm.com | Paytm
+phonepe.com,www.phonepe.com | PhonePe
+marca.com,www.marca.com | MARCA
+as.com | AS
+elpais.com | EL PAÍS
+rtve.es,www.rtve.es | RTVE Play | RTVE
+atresplayer.com,www.atresplayer.com | atresplayer
+mitele.es,www.mitele.es | Mitele
+filmin.es,www.filmin.es | Filmin
+laliga.com,www.laliga.com | LALIGA
+garmin.com,connect.garmin.com | Garmin Connect
+fitbit.com,www.fitbit.com | Fitbit
+tesla.com,www.tesla.com | Tesla
+docusign.com,www.docusign.com,app.docusign.com | Docusign
+indeed.com,www.indeed.com,es.indeed.com | Indeed
+quora.com,www.quora.com | Quora
+medium.com | Medium
+tumblr.com,www.tumblr.com | Tumblr
+wattpad.com,www.wattpad.com | Wattpad
+goodreads.com,www.goodreads.com | Goodreads
+imdb.com,www.imdb.com,m.imdb.com | IMDb
+ticketmaster.es,www.ticketmaster.es,www.ticketmaster.com | Ticketmaster
+eventbrite.com,www.eventbrite.com,www.eventbrite.es | Eventbrite
+expedia.com,www.expedia.com,www.expedia.es | Expedia
+kayak.com,www.kayak.com,www.kayak.es | KAYAK
+trivago.es,www.trivago.es,www.trivago.com | trivago
+edreams.es,www.edreams.es | eDreams
+trainline.com,www.thetrainline.com | Trainline
+omio.com,www.omio.com | Omio
+waze.com,www.waze.com | Waze
+citymapper.com | Citymapper
+lime.bike,li.me | Lime
+toogoodtogo.com,share.toogoodtogo.com | Too Good To Go

@@ -1,0 +1,17 @@
+name: Base de amenazas
+on:
+  schedule: [{ cron: "17 4 * * *" }]
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  db:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generar y publicar
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p prev && gh release download db -D prev || true
+          PREV_DIR=prev python3 tools/build_db.py db
+          gh release view db >/dev/null 2>&1 || gh release create db --latest=false -t "Base de amenazas" -n "Se actualiza sola cada día. La app la descarga desde aquí."
+          gh release upload db db/* --clobber

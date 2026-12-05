@@ -16,6 +16,14 @@ jobs:
         env: { KS: "${{ secrets.KEYSTORE_B64 }}" }
         run: |
           if [ -n "$KS" ]; then echo "$KS" | base64 -d > $RUNNER_TEMP/release.jks; echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV; fi
+      - name: Pruebas unitarias
+        run: gradle testDebugUnitTest --no-daemon
+      - name: Base de amenazas al día (si falla se usa la del repositorio)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p prev && gh release download db -D prev --repo "$GITHUB_REPOSITORY" || true
+          if PREV_DIR=prev python3 tools/build_db.py "$RUNNER_TEMP/db"; then cp "$RUNNER_TEMP"/db/* app/src/main/assets/db/; fi
+          cat app/src/main/assets/db/meta.json
       - name: Build
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -28,4 +36,4 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release delete latest -y --cleanup-tag || true
-          gh release create latest Centinela.apk -t "Centinela v1.0.${{ github.run_number }}" -n "APK firmada. Descarga Centinela.apk e instálala."
+          gh release create latest Centinela.apk --latest -t "Centinela v2.0.${{ github.run_number }}" -n "APK firmada. Descarga Centinela.apk e instálala."

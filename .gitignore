@@ -5,3 +5,7 @@ local.properties
 *.keystore
 .idea/
 Centinela.apk
+fakes/
+out/
+prev/
+/db/

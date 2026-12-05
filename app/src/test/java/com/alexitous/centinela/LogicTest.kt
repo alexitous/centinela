@@ -1,0 +1,132 @@
+package com.alexitous.centinela
+
+import org.junit.Assert.*
+import org.junit.BeforeClass
+import org.junit.Test
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class LogicTest {
+    companion object {
+        @JvmStatic @BeforeClass fun load() { ThreatDb.loadDir(File("src/main/assets/db")) }
+    }
+
+    @Test fun iocLookups() {
+        assertEquals("TheTruthSpy", ThreatDb.iocForPackage("com.apspy.app")?.name)
+        assertEquals("TheTruthSpy", ThreatDb.iocForCert("31a6ececd97cf39bc4126b8745cd94a7c30bf81c".uppercase())?.name)
+        assertNull(ThreatDb.iocForPackage("com.whatsapp"))
+        assertEquals("TheTruthSpy", ThreatDb.c2Family("1ca43.appspot.com"))
+        assertEquals("TheTruthSpy", ThreatDb.c2Family("x.1ca43.appspot.com"))
+        assertNull(ThreatDb.c2Family("google.com"))
+    }
+
+    @Test fun hashLookup() {
+        assertEquals("Stalkerware 1TopSpy", ThreatDb.lookupHash("2f3bc9ebe8c249f0416f5b0367f34b4b8f6aaa7d351dc5b4912fe2558491b6b7"))
+        assertNull(ThreatDb.lookupHash("2f3bc9ebe8c249f0416f5b0367f34b4b8f6aaa7d351dc5b4912fe2558491b6b7".replaceRange(0, 2, "00").replaceRange(30, 32, "ff")))
+        assertNull(ThreatDb.lookupHash(null))
+    }
+
+    @Test fun domains() {
+        assertTrue(ThreatDb.domainBlocked("amiprotected.it"))          // dominio de prueba inofensivo de phishing.army
+        assertTrue(ThreatDb.domainBlocked("WWW.AmIProtected.it."))
+        for (ok in listOf("google.com", "www.bbva.es", "github.com", "es.wikipedia.org", "web.whatsapp.com", "accounts.google.com", "it", "localhost"))
+            assertFalse(ok, ThreatDb.domainBlocked(ok))
+    }
+
+    @Test fun brands() {
+        assertEquals("WhatsApp", ThreatDb.brandOfPackage("com.whatsapp")?.name)
+        assertTrue(ThreatDb.brandOfPackage("com.whatsapp")!!.pkgs["com.whatsapp"]!!.all { it.length == 64 })
+        assertEquals("WhatsApp", ThreatDb.brandOfLabel("WhatsApp")?.name)
+        assertEquals("WhatsApp", ThreatDb.brandOfLabel("WhatsApp Update")?.name)
+        assertEquals("WhatsApp", ThreatDb.brandOfLabel("WhatsApp Plus")?.name)
+        assertEquals("BBVA", ThreatDb.brandOfLabel("BBVA Seguridad")?.name)
+        assertNull(ThreatDb.brandOfLabel("Stickers for WhatsApp"))
+        assertNull(ThreatDb.brandOfLabel("Calculadora"))
+        assertNull(ThreatDb.brandOfLabel("Notas"))
+    }
+
+    @Test fun impersonation() {
+        assertEquals("BBVA", ThreatDb.impersonatedBrand("bbva-seguridad.top")?.name)
+        assertEquals("PayPal", ThreatDb.impersonatedBrand("paypal.com.secure-login.xyz")?.name)
+        assertEquals("Netflix", ThreatDb.impersonatedBrand("netflix.pago-pendiente.com")?.name)
+        assertEquals("CaixaBank", ThreatDb.impersonatedBrand("clientes-caixabank.info")?.name)
+        for (ok in listOf("www.bbva.es", "www.paypal.com", "netflix.com", "help.netflix.com", "bbva.pt", "www.google.com", "elpais.com", "example.org", "correos.es"))
+            assertNull(ok, ThreatDb.impersonatedBrand(ok))
+    }
+
+    @Test fun links() {
+        assertEquals(listOf("https://bbva-seguridad.top/login", "www.ejemplo.com/a"), LinkCheck.extract("BBVA: cuenta bloqueada. Entra en https://bbva-seguridad.top/login. o en www.ejemplo.com/a, gracias"))
+        assertEquals("evil.com", LinkCheck.hostOf("https://paypal.com@evil.com:8080/x?y"))
+        assertEquals(2, LinkCheck.check("https://bbva-seguridad.top/login", emptySet())!!.level)
+        assertEquals(2, LinkCheck.check("http://amiprotected.it/", emptySet())!!.level)
+        assertEquals(0, LinkCheck.check("http://amiprotected.it/", setOf("amiprotected.it"))!!.level)
+        assertEquals(1, LinkCheck.check("http://192.168.4.20/descarga.apk", emptySet())!!.level)
+        assertEquals(1, LinkCheck.check("https://correos-envio.entrega.xyz/p", emptySet())!!.level.coerceAtMost(1))
+        for (ok in listOf("https://www.bbva.es/personas.html", "https://www.google.com/search?q=login", "https://es.wikipedia.org/wiki/Banco", "https://github.com/login"))
+            assertEquals(ok, 0, LinkCheck.check(ok, emptySet())!!.level)
+    }
+
+    @Test fun staticAnalysis() {
+        val f = File.createTempFile("test", ".apk")
+        ZipOutputStream(f.outputStream()).use { z ->
+            z.putNextEntry(ZipEntry("classes.dex")); z.write(ByteArray(70000) { 'x'.code.toByte() })
+            z.write("\u0000Ldalvik/system/DexClassLoader;\u0000".toByteArray()); z.write(ByteArray(65530)); z.write("https://api.telegram.org/bot123:abc/sendDocument".toByteArray()); z.closeEntry()
+            z.putNextEntry(ZipEntry("classes2.dex")); z.write("xxSpyNoteyy getOriginatingAddress".toByteArray()); z.closeEntry()
+            z.putNextEntry(ZipEntry("assets/update.apk")); z.write(ByteArray(5000)); z.closeEntry()
+            z.putNextEntry(ZipEntry("lib/arm64-v8a/libjiagu_64.so")); z.write(ByteArray(10)); z.closeEntry()
+            z.putNextEntry(ZipEntry("res/notdex/classes.dex")); z.write("pastebin.com/raw".toByteArray()); z.closeEntry()
+        }
+        val r = StaticAnalyzer.analyze(listOf(f.absolutePath), null)
+        assertEquals(setOf("dcl", "tgbot", "smsread"), r.flags)
+        assertEquals("SpyNote", r.rat)
+        assertEquals(listOf("assets/update.apk"), r.embedded)
+        assertEquals("360 Jiagu", r.packer)
+        f.delete()
+        val clean = StaticAnalyzer.analyze(listOf("/nonexistent.apk"), "com.stub.StubApp")
+        assertTrue(clean.flags.isEmpty()); assertEquals("360 Jiagu", clean.packer)
+    }
+
+    private fun query(name: String): ByteArray {
+        val dns = java.io.ByteArrayOutputStream()
+        dns.write(byteArrayOf(0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1))
+        name.split('.').forEach { dns.write(it.length); dns.write(it.toByteArray()) }
+        dns.write(byteArrayOf(0, 0, 1, 0, 1))
+        dns.write(byteArrayOf(0, 0, 41, 16, 0, 0, 0, 0, 0, 0, 0)) // OPT (EDNS)
+        val d = dns.toByteArray()
+        val p = ByteArray(28 + d.size)
+        p[0] = 0x45; p[9] = 17
+        byteArrayOf(10, 111, 222.toByte(), 1).copyInto(p, 12); byteArrayOf(10, 111, 222.toByte(), 2).copyInto(p, 16)
+        p[20] = 0xC3.toByte(); p[21] = 0x50; p[22] = 0; p[23] = 53
+        d.copyInto(p, 28)
+        return p
+    }
+
+    @Test fun dnsPackets() {
+        val p = query("Sub.AmIProtected.it")
+        val q = DnsPackets.parse(p, p.size)!!
+        assertEquals("sub.amiprotected.it", q.name)
+        assertEquals(0xC350, q.sport)
+        val nx = DnsPackets.nxdomain(q)
+        assertEquals(0x12, nx[0].toInt()); assertEquals(0x34, nx[1].toInt())
+        assertEquals(0x81, nx[2].toInt() and 0xff); assertEquals(0x83, nx[3].toInt() and 0xff)
+        assertEquals(12 + 21 + 4, nx.size)                      // sin el registro OPT
+        assertEquals(0, nx[11].toInt())
+        val w = DnsPackets.wrap(nx, q.src, q.sport, q.dst)
+        assertEquals(28 + nx.size, w.size)
+        assertEquals(0, DnsPackets.checksum(w, 0, 20))           // cabecera IP con checksum válido
+        assertArrayEquals(byteArrayOf(10, 111, 222.toByte(), 2), w.copyOfRange(12, 16))
+        assertArrayEquals(byteArrayOf(10, 111, 222.toByte(), 1), w.copyOfRange(16, 20))
+        assertEquals(53, w[21].toInt()); assertEquals(0xC3, w[22].toInt() and 0xff); assertEquals(0x50, w[23].toInt())
+        // no DNS / TCP / truncado
+        val tcp = p.clone(); tcp[9] = 6; assertNull(DnsPackets.parse(tcp, tcp.size))
+        val other = p.clone(); other[23] = 80; assertNull(DnsPackets.parse(other, other.size))
+        assertNull(DnsPackets.parse(p, 20))
+        val broken = p.copyOf(45); assertNull(DnsPackets.parse(broken, broken.size)!!.name)
+    }
+
+    @Test fun shizukuParsing() {
+        val dump = File("src/test/resources/appops_camera.txt").takeIf { it.exists() }?.readText() ?: return
+        assertEquals(listOf("com.android.camera2"), Sh.parseActive(dump))
+    }
+}
