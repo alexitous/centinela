@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private var scanning = false
     private var scanMsg = ""
     private var scanPct = 0
+    private var vtMsg = ""
     private var appFilter = 0
     private var appQuery = ""
     private var appLimit = 60
@@ -198,10 +199,13 @@ class MainActivity : Activity() {
 
     private fun title(s: String) = text(s, 15f, SUB, true).apply { setPadding(dp(4), dp(20), 0, 0) }
 
+    private var switchBusy = false
     private fun switchRow(parent: LinearLayout, label: String, sub: String?, checked: Boolean, onChange: (Boolean, Switch) -> Unit): Switch {
         val sw = Switch(this).apply {
             text = label; setTextColor(TXT); textSize = 15.5f; isChecked = checked
-            setOnCheckedChangeListener { v, on -> if (v.isPressed || v.isAccessibilityFocused) onChange(on, v as Switch) }
+            setOnCheckedChangeListener { v, on ->
+                if (!switchBusy) { switchBusy = true; try { onChange(on, v as Switch) } finally { switchBusy = false } }
+            }
             setPadding(0, dp(4), 0, dp(2))
         }
         parent.addView(sw)
@@ -272,7 +276,7 @@ class MainActivity : Activity() {
         if (res != null) col.addView(text("Último análisis: ${fmtTime(res.time)}\n${res.total} apps · $mid de riesgo medio", 12.5f, SUB))
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(row)
-        statusView = text(if (scanning) scanMsg else "", 13f, SUB).apply { visibility = if (scanning) View.VISIBLE else View.GONE; setPadding(0, dp(8), 0, 0) }
+        statusView = text(if (scanning) scanMsg else vtMsg, 13f, SUB).apply { visibility = if (scanning || vtMsg.isNotEmpty()) View.VISIBLE else View.GONE; setPadding(0, dp(8), 0, 0) }
         head.addView(statusView)
         progressView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progress = scanPct; visibility = if (scanning) View.VISIBLE else View.GONE }
         head.addView(progressView, LinearLayout.LayoutParams(-1, dp(16)).apply { topMargin = dp(6) })
@@ -295,6 +299,10 @@ class MainActivity : Activity() {
             permCard("Notificaciones desactivadas", "Las necesito para avisarte de amenazas en tiempo real.", "Permitir") { askNotif() }
         if (Prefs.monitor(this) && !batteryExempt())
             permCard("El sistema puede cerrar la vigilancia", "Centinela no está exento del ahorro de batería: Android (sobre todo Xiaomi, Samsung, Huawei, Oppo) lo cerrará a las pocas horas.", "Permitir en segundo plano") { askBattery() }
+
+        if (!Prefs.monitor(this)) permCard("Vigilancia en tiempo real desactivada", "Actívala para que Centinela te avise en el momento en que una app obtenga un permiso crítico, se instale algo peligroso o se use la cámara o el micrófono a escondidas.", "Activar") {
+            Prefs.set(this, "monitor", true); askNotif(); MonitorService.start(this); if (!batteryExempt()) askBattery(); show(keepScroll = true) }
+        if (!Prefs.webShield(this)) permCard("Escudo web desactivado", "Bloquea páginas de phishing y malware en todas las apps.", "Configurar") { tab = 2; show() }
 
         // protección
         val pc = card()
@@ -406,15 +414,17 @@ class MainActivity : Activity() {
             Prefs.set(this, "last_scan", res.time)
             val secs = (System.currentTimeMillis() - t0) / 1000.0
             EventLog.add(this, "Análisis completo: ${res.total} apps en %.0f s, ${res.apps.count { it.threat != null }} amenazas, ${res.apps.count { it.level == 2 }} alto, ${res.apps.count { it.level == 1 }} medio".format(secs))
-            post { result = res; show() }
-            if (Prefs.vtKey(this).isNotBlank()) {
-                val n = ScanRunner.vtPass(this, res, 40) { i, total, label -> scanMsg = "VirusTotal $i/$total: $label (límite gratuito: 4 por minuto)"; scanPct = i * 100 / total
-                    post { statusView?.visibility = View.VISIBLE; statusView?.text = scanMsg; progressView?.progress = scanPct } }
-                if (n > 0) EventLog.add(this, "VirusTotal: $n apps consultadas")
-            }
             ScanRunner.addHistory(this, res, false)
             scanning = false
-            post { result = res; show(keepScroll = true) }
+            post { result = res; show() }
+            if (Prefs.vtKey(this).isNotBlank()) {
+                val n = ScanRunner.vtPass(this, res, 40) { i, total, label ->
+                    vtMsg = "VirusTotal $i/$total: $label (la clave gratuita permite 4 consultas por minuto)"
+                    post { if (!scanning) { statusView?.visibility = View.VISIBLE; statusView?.text = vtMsg } }
+                }
+                vtMsg = ""
+                if (n > 0) { EventLog.add(this, "VirusTotal: $n apps consultadas"); post { if (!scanning) show(keepScroll = true) } }
+            }
         }
     }
 
@@ -437,7 +447,7 @@ class MainActivity : Activity() {
         }
         content.addView(search)
         var list = when (appFilter) {
-            0 -> res.apps.filter { it.level >= 1 }
+            0 -> res.apps.filter { it.level >= 1 && (!it.system || it.level == 2) }
             1 -> res.apps.filter { !it.system }
             2 -> res.apps.filter { it.system }
             else -> res.apps.filter { it.trusted }

@@ -50,7 +50,7 @@ $UI shot 10_enlace; $UI dump > out/ui_enlace.txt; adb shell input keyevent BACK
 
 # --- vigilancia en tiempo real
 $UI tap "Ajustes"; sleep 2; $UI shot 11_ajustes
-$UI tap "Vigilancia en tiempo real"; sleep 5
+$UI tap "Avisa al instante si una app"; sleep 5
 adb shell input keyevent BACK; sleep 1
 adb shell am start -W -n $P/.MainActivity; sleep 2
 adb shell dumpsys activity services $P | grep -E "ServiceRecord|isForeground" > out/servicios.txt
@@ -62,8 +62,10 @@ adb shell cmd notification post -S bigtext -t "Correos" aviso1 "Su\ paquete\ est
 adb push fakes/stalker.apk /sdcard/Download/sync.apk; sleep 8
 
 # quién usa la cámara (formato real de appops, para el analizador del modo Shizuku)
-adb shell am start -a android.media.action.STILL_IMAGE_CAMERA; sleep 8
-adb shell dumpsys appops --op CAMERA > out/appops_camera.txt
+adb shell am start -a android.media.action.STILL_IMAGE_CAMERA
+for i in 1 2 3 4 5 6 7 8; do sleep 1; adb shell dumpsys appops --op CAMERA > out/appops_tmp.txt; if grep -q "Running start" out/appops_tmp.txt; then cp out/appops_tmp.txt out/appops_camera.txt; break; fi; done
+[ -f out/appops_camera.txt ] || cp out/appops_tmp.txt out/appops_camera.txt
+$UI shot 11b_camara
 adb shell dumpsys media.camera | head -60 > out/media_camera.txt
 adb shell input keyevent HOME; sleep 3
 

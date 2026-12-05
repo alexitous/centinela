@@ -53,6 +53,8 @@ class MonitorService : Service() {
     private var lastSoftAlert = 0L
     private var usageWarned = false
     private val scannedFiles = HashMap<String, Long>()
+    private var mediaObs: ContentObserver? = null
+    private var watchingDl = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -121,6 +123,7 @@ class MonitorService : Service() {
         pkgReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         settingsObs?.let { contentResolver.unregisterContentObserver(it) }
         fileObservers.forEach { it.stopWatching() }
+        mediaObs?.let { contentResolver.unregisterContentObserver(it) }
         if (::worker.isInitialized) { worker.removeCallbacksAndMessages(null); thread.quitSafely() }
         EventLog.add(this, "Vigilancia en tiempo real detenida")
         super.onDestroy()
@@ -132,7 +135,7 @@ class MonitorService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             try { checkState() } catch (_: Throwable) {}
-            try { if (fileObservers.isEmpty()) watchDownloads() } catch (_: Throwable) {}
+            try { if (!watchingDl) watchDownloads() else pollDownloads(false) } catch (_: Throwable) {}
             if (!Scanner.hasUsageAccess(this@MonitorService)) {
                 if (!usageWarned) { usageWarned = true; Notify.alert(this@MonitorService, "Centinela ha perdido el «Acceso de uso»", "Sin él no puedo ver la actividad de las apps. Si no lo quitaste tú, alguna app puede haberlo hecho: revísalo.", tab = 0) }
             } else usageWarned = false
@@ -250,13 +253,18 @@ class MonitorService : Service() {
         }
     }
 
+    private fun apkDirs(): List<File> {
+        val root = Environment.getExternalStorageDirectory()
+        return listOf(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), File(root, "Download/Telegram"),
+            File(root, "Telegram/Telegram Documents"), File(root, "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents"), File(root, "Bluetooth")).filter { it.isDirectory }
+    }
+
+    /** Tres vías para enterarse de un APK nuevo: inotify, avisos de MediaStore y un repaso cada minuto. */
     private fun watchDownloads() {
         if (!canReadFiles(this) || !Prefs.bool(this, "dl_watch", true)) return
-        val root = Environment.getExternalStorageDirectory()
-        val dirs = listOf(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), File(root, "Download/Telegram"),
-            File(root, "Telegram/Telegram Documents"), File(root, "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents"), File(root, "Bluetooth"))
+        val dirs = apkDirs()
+        pollDownloads(baseline = true)
         for (d in dirs) {
-            if (!d.isDirectory) continue
             val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO
             val cb = { path: String? -> if (path != null && path.endsWith(".apk", true)) { val f = File(d, path); worker.postDelayed({ scanFile(f) }, 1500) } }
             @Suppress("DEPRECATION")
@@ -264,7 +272,24 @@ class MonitorService : Service() {
             else object : FileObserver(d.absolutePath, mask) { override fun onEvent(event: Int, path: String?) { cb(path) } }
             fo.startWatching(); fileObservers += fo
         }
-        if (fileObservers.isNotEmpty()) EventLog.add(this, "Vigilando descargas de APK en ${fileObservers.size} carpeta(s)")
+        try {
+            mediaObs = object : ContentObserver(worker) {
+                override fun onChange(selfChange: Boolean) { worker.removeCallbacks(dlPoll); worker.postDelayed(dlPoll, 2500) }
+            }
+            contentResolver.registerContentObserver(android.provider.MediaStore.Files.getContentUri("external"), true, mediaObs!!)
+        } catch (_: Throwable) {}
+        watchingDl = true
+        EventLog.add(this, "Vigilando descargas de APK en ${dirs.size} carpeta(s)")
+    }
+
+    private val dlPoll = Runnable { try { pollDownloads(false) } catch (_: Throwable) {} }
+
+    private fun pollDownloads(baseline: Boolean) {
+        if (!canReadFiles(this)) return
+        for (d in apkDirs()) for (f in d.listFiles().orEmpty()) {
+            if (!f.isFile || !f.name.endsWith(".apk", true)) continue
+            if (baseline) scannedFiles[f.absolutePath] = f.length() + f.lastModified() else scanFile(f)
+        }
     }
 
     private fun scanFile(f: File) {
@@ -356,7 +381,9 @@ class MaintJob : JobService() {
                 val msg = ThreatDb.update(ctx)
                 if (ThreatDb.version != before) EventLog.add(ctx, msg)
             }
-            if (Prefs.bool(ctx, "auto_scan", true) && now - Prefs.long(ctx, "last_scan") > 24 * 3600_000L) autoScan(ctx)
+            // el primer análisis lo lanza el usuario; el automático empieza un día después de instalar
+            if (Prefs.long(ctx, "first_run") == 0L) Prefs.set(ctx, "first_run", now)
+            if (Prefs.bool(ctx, "auto_scan", true) && now - maxOf(Prefs.long(ctx, "last_scan"), Prefs.long(ctx, "first_run")) > 24 * 3600_000L) autoScan(ctx)
         }
 
         fun autoScan(ctx: Context) {
