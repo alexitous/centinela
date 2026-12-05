@@ -50,7 +50,7 @@ $UI shot 10_enlace; $UI dump > out/ui_enlace.txt; adb shell input keyevent BACK
 
 # --- vigilancia en tiempo real
 $UI tap "Ajustes"; sleep 2; $UI shot 11_ajustes
-$UI tap "Avisa al instante si una app"; sleep 5
+$UI tap "Vigilancia en tiempo real"; sleep 5
 adb shell input keyevent BACK; sleep 1
 adb shell am start -W -n $P/.MainActivity; sleep 2
 adb shell dumpsys activity services $P | grep -E "ServiceRecord|isForeground" > out/servicios.txt
