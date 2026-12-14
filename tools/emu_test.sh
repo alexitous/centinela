@@ -52,6 +52,7 @@ adb shell ping -c1 -W4 www.wikipedia.org >> out/dns_ok.txt 2>&1
 adb shell ping -c1 -W4 jabixohetede.tk > out/dns_c2.txt 2>&1
 sleep 3
 adb shell am start -W -n $P/.MainActivity; sleep 2; $UI tap "Web"; sleep 2; $UI shot 09_web_bloqueos; $UI dump > out/ui_web.txt
+adb shell input swipe 500 1600 500 500 300; sleep 1; $UI shot 09b_web_bloqueos; $UI dump >> out/ui_web.txt
 
 # comprobar un enlace a mano (vía «compartir»)
 adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "BBVA:\ cuenta\ bloqueada\ https://bbva-seguridad.top/login" -n $P/.MainActivity; sleep 4
@@ -87,7 +88,7 @@ adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/Download/a
 $UI shot 14_apk_archivo; $UI dump > out/ui_apk.txt; adb shell input keyevent BACK
 # restaurar de la cuarentena: el archivo vuelve a su sitio y no se vuelve a apartar
 $UI tap "Archivos"; sleep 2; $UI shot 15_archivos_final
-$UI scrolltap "Restaurar"; sleep 2; $UI shot 16_restaurar; $UI tap "Restaurar"; sleep 8
+$UI scrolltap "Restaurar"; sleep 2; $UI shot 16_restaurar; $UI tap "Sí, restaurar"; sleep 8
 $UI shot 17_restaurado
 adb shell ls -la /sdcard/Download/ > out/descargas_3.txt 2>&1
 adb shell run-as $P ls -la files/quarantine > out/cuarentena.txt 2>&1
