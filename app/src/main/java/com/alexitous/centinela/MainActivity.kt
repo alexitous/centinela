@@ -70,7 +70,14 @@ class MainActivity : Activity() {
     private val SUB = Color.parseColor("#8FA3BF")
     private val LVL = intArrayOf(Color.parseColor("#2EC4B6"), Color.parseColor("#F4A259"), Color.parseColor("#E63946"))
     private val LVL_TXT = arrayOf("Bajo", "Medio", "ALTO")
-    private val TABS = arrayOf("🛡\nEstado", "📱\nApps", "🌐\nWeb", "📋\nEventos", "⚙\nAjustes")
+    private val TABS = arrayOf("🛡\nEstado", "📱\nApps", "🌐\nWeb", "📋\nEventos", "⚙\nAjustes", "📁\nArchivos")
+    /** Orden en pantalla (los números de pestaña se conservan porque las notificaciones los usan). */
+    private val TAB_ORDER = intArrayOf(0, 1, 5, 2, 3, 4)
+    private var fileScanning = false
+    private var fileCancel = false
+    private var fileMsg = ""
+    private var fileHits: List<FileHit>? = null
+    private var fileStatusView: TextView? = null
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
     private fun post(r: () -> Unit) { ui.post { if (!isFinishing && !isDestroyed) r() } }
@@ -131,7 +138,7 @@ class MainActivity : Activity() {
     private fun handleIntent(i: Intent?) {
         if (i == null) return
         val t = i.getIntExtra("tab", -1)
-        if (t in 0..4) { tab = t; i.removeExtra("tab"); show() }
+        if (t in 0..5) { tab = t; i.removeExtra("tab"); show() }
         when (i.action) {
             Intent.ACTION_SEND -> {
                 @Suppress("DEPRECATION") val stream = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
@@ -238,16 +245,17 @@ class MainActivity : Activity() {
     private fun show(keepScroll: Boolean = false) {
         val y = scroll.scrollY
         tabBar.removeAllViews()
-        TABS.forEachIndexed { i, t ->
+        TAB_ORDER.forEach { i ->
+            val t = TABS[i]
             tabBar.addView(TextView(this).apply {
-                text = t; gravity = Gravity.CENTER; textSize = 11.5f; setTextColor(if (i == tab) ACCENT else SUB)
+                text = t; gravity = Gravity.CENTER; textSize = 11f; setTextColor(if (i == tab) ACCENT else SUB)
                 if (i == tab) setTypeface(typeface, Typeface.BOLD)
                 setOnClickListener { if (tab != i) { tab = i; show() } }
             }, LinearLayout.LayoutParams(0, -1, 1f))
         }
         content.removeAllViews()
-        statusView = null; progressView = null
-        when (tab) { 0 -> tabStatus(); 1 -> tabApps(); 2 -> tabWeb(); 3 -> tabEvents(); else -> tabSettings() }
+        statusView = null; progressView = null; fileStatusView = null
+        when (tab) { 0 -> tabStatus(); 1 -> tabApps(); 2 -> tabWeb(); 3 -> tabEvents(); 5 -> tabFiles(); else -> tabSettings() }
         if (keepScroll) scroll.post { scroll.scrollTo(0, y) } else scroll.scrollTo(0, 0)
     }
 
@@ -293,6 +301,17 @@ class MainActivity : Activity() {
             content.addView(c)
         }
 
+        val fh = FileScanner.pending(this)
+        if (fh.isNotEmpty()) {
+            val bad = fh.count { it.level == 2 }
+            val c = card(if (bad > 0) Color.parseColor("#4A1420") else WARN)
+            c.addView(text(if (bad > 0) "🛑 $bad archivo(s) peligroso(s) en el almacenamiento" else "⚠ ${fh.size} archivo(s) sospechoso(s)", 16f, TXT, true))
+            c.addView(text(fh.take(3).joinToString("\n") { "• ${it.name}" + (it.threat?.let { t -> " — $t" } ?: "") }, 13f, Color.parseColor("#FFB4BC")))
+            c.addView(smallButton("Revisar →", ACCENT) { tab = 5; show() }.apply { setTextColor(BG) })
+            c.setOnClickListener { tab = 5; show() }
+            content.addView(c)
+        }
+
         // permisos que faltan
         if (!Scanner.hasUsageAccess(this)) permCard("Falta «Acceso de uso»", "Sin él no puedo ver qué apps trabajan en segundo plano ni cuántos datos envían. Busca Centinela en la lista y actívalo.", "Conceder") { fix("usage", null) }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -302,7 +321,8 @@ class MainActivity : Activity() {
 
         if (!Prefs.monitor(this)) permCard("Vigilancia en tiempo real desactivada", "Actívala para que Centinela te avise en el momento en que una app obtenga un permiso crítico, se instale algo peligroso o se use la cámara o el micrófono a escondidas.", "Activar") {
             Prefs.set(this, "monitor", true); askNotif(); MonitorService.start(this); if (!batteryExempt()) askBattery(); show(keepScroll = true) }
-        if (!Prefs.webShield(this)) permCard("Escudo web desactivado", "Bloquea páginas de phishing y malware en todas las apps.", "Configurar") { tab = 2; show() }
+        if (!Prefs.webShield(this)) permCard("Escudo web desactivado", "Bloquea páginas de phishing, malware y los servidores de control de ${ThreatDb.meta.optInt("c2families")} familias de troyanos en todas las apps.", "Configurar") { tab = 2; show() }
+        if (!MonitorService.canReadFiles(this)) permCard("Sin acceso a archivos", "Con él Centinela analiza lo que descargas (APK, ZIP, apps disfrazadas de documento) y lo pone en cuarentena antes de que lo abras.", "Configurar") { tab = 5; show() }
 
         // protección
         val pc = card()
@@ -311,9 +331,11 @@ class MainActivity : Activity() {
         line(Prefs.monitor(this), "Vigilancia en tiempo real" + if (Prefs.monitor(this)) "" else " — desactivada", 4)
         line(Prefs.webShield(this) && DnsVpnService.running, "Escudo web (phishing y malware)" + if (Prefs.webShield(this)) (if (DnsVpnService.running) " · ${Prefs.long(this, "blocked_count")} bloqueos" else " — detenido") else " — desactivado", 2)
         line(NotifListener.enabled(this), "Revisión de enlaces en SMS y mensajes" + if (NotifListener.enabled(this)) "" else " — desactivada", 2)
+        val qn = Quarantine.list(this).size
+        line(MonitorService.canReadFiles(this) && Prefs.bool(this, "dl_watch", true), "Análisis de descargas y cuarentena" + (if (!MonitorService.canReadFiles(this)) " — sin permiso" else if (qn > 0) " · $qn en cuarentena" else ""), 5)
         line(Prefs.bool(this, "auto_scan", true), "Análisis automático diario", 4)
         line(Prefs.vtKey(this).isNotBlank(), "VirusTotal (70 antivirus)" + if (Prefs.vtKey(this).isBlank()) " — sin clave" else "", 4)
-        line(true, "Base de amenazas: ${ThreatDb.meta.optString("generated", "cargando…")}", 4)
+        line(true, "Base de amenazas: ${ThreatDb.meta.optString("generated", "cargando…")} · ${ThreatDb.rules.size} reglas", 4)
         content.addView(pc)
 
         // dispositivo
@@ -415,6 +437,12 @@ class MainActivity : Activity() {
             val secs = (System.currentTimeMillis() - t0) / 1000.0
             EventLog.add(this, "Análisis completo: ${res.total} apps en %.0f s, ${res.apps.count { it.threat != null }} amenazas, ${res.apps.count { it.level == 2 }} alto, ${res.apps.count { it.level == 1 }} medio".format(secs))
             ScanRunner.addHistory(this, res, false)
+            if (MonitorService.canReadFiles(this)) try {
+                scanMsg = "Analizando archivos descargados…"; post { statusView?.text = scanMsg; progressView?.progress = 100 }
+                val fs = FileScanner.scan(this, full = false)
+                fileHits = fs.hits
+                if (fs.hits.isNotEmpty()) EventLog.add(this, "Archivos descargados: ${fs.scanned} revisados, ${fs.hits.size} señalados")
+            } catch (_: Throwable) {}
             scanning = false
             post { result = res; show() }
             if (Prefs.vtKey(this).isNotBlank()) {
@@ -510,6 +538,10 @@ class MainActivity : Activity() {
                 "\nDatos en uso: ↑${Scanner.fmtBytes(r.fgTxBytes)} ↓${Scanner.fmtBytes(r.fgRxBytes)}")
             t("\nInstalada por: ${r.installer?.let { Scanner.labelOf(this, it) } ?: if (r.system) "sistema" else "APK suelto"}")
         }
+        if (r.trackers.isNotEmpty()) {
+            t("\nPrivacidad", 14f, true)
+            t("Lleva ${r.trackers.size} rastreador(es) de publicidad o analítica: ${r.trackers.take(14).joinToString()}${if (r.trackers.size > 14) "…" else ""}. No es malware, pero comparten datos de uso con terceros.", 12.5f)
+        }
         t("Paquete: ${r.pkg}  ·  versión ${r.version}", 12f)
         r.vtResult?.let { t(it, 13f, true) }
         r.sha256?.let { t("SHA-256: $it", 11f) }
@@ -518,6 +550,11 @@ class MainActivity : Activity() {
         if (fromFile) {
             if (r.level == 0 && r.threat == null) t("No he visto nada peligroso; aun así, instala solo si confías en el origen.", 12.5f)
             else t("Recomendación: NO lo instales y borra el archivo.", 13f, true, LVL[2])
+            val fp = r.apkPath?.takeIf { !it.startsWith(cacheDir.absolutePath) }?.let { File(it) }?.takeIf { it.exists() }
+            if (fp != null && (r.level >= 1 || r.threat != null)) {
+                btn("Mover a cuarentena") { thread { val ok = Quarantine.add(this, fp, r.threat ?: "Riesgo ${r.score}/100: ${r.label}"); post { toast(if (ok) "En cuarentena" else "No se pudo mover (¿falta el permiso de archivos?)"); dlg?.dismiss(); show(keepScroll = true) } } }
+                btn("Borrar archivo") { val ok = fp.delete(); toast(if (ok) "Borrado" else "No se pudo borrar"); dlg?.dismiss(); show(keepScroll = true) }
+            }
         } else {
             btn("Desinstalar") { dlg?.dismiss(); uninstall(r.pkg) }
             btn("Ajustes de la app") { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${r.pkg}"))) }
@@ -540,7 +577,7 @@ class MainActivity : Activity() {
     private fun tabWeb() {
         content.addView(text("Protección web", 22f, TXT, true))
         val c = card()
-        switchRow(c, "Escudo web", "Bloquea ${"%,d".format(ThreatDb.meta.optInt("domains"))} dominios de phishing, malware y servidores de stalkerware en todas las apps y navegadores. Funciona como una VPN local: solo pasan por ella las consultas DNS, tu tráfico no sale del móvil hacia ningún servidor nuestro.", Prefs.webShield(this)) { on, sw ->
+        switchRow(c, "Escudo web", "Bloquea ${"%,d".format(ThreatDb.meta.optInt("domains") + ThreatDb.meta.optInt("c2"))} dominios de phishing y malware y los servidores de control de troyanos bancarios, stalkerware y spyware (Pegasus, Predator…) en todas las apps y navegadores. Funciona como una VPN local: solo pasan por ella las consultas DNS, tu tráfico no sale del móvil hacia ningún servidor nuestro.", Prefs.webShield(this)) { on, sw ->
             if (on) {
                 val i = try { VpnService.prepare(this) } catch (_: Exception) { null }
                 if (i != null) { sw.isChecked = false; @Suppress("DEPRECATION") startActivityForResult(i, 10) }
@@ -584,7 +621,7 @@ class MainActivity : Activity() {
             val o = arr.getJSONObject(i); val d = o.optString("d")
             val b = card()
             b.addView(text(d, 14f, TXT, true))
-            b.addView(text(fmtTime(o.optLong("t")) + (o.optString("a").takeIf { it.isNotBlank() }?.let { " · pedido por $it" } ?: "") + (o.optString("f").takeIf { it.isNotBlank() }?.let { " · STALKERWARE $it" } ?: ""), 12f, SUB))
+            b.addView(text(fmtTime(o.optLong("t")) + (o.optString("a").takeIf { it.isNotBlank() }?.let { " · pedido por $it" } ?: "") + (o.optString("f").takeIf { it.isNotBlank() }?.let { " · ${o.optString("l").ifBlank { "stalkerware" }.uppercase()} $it" } ?: ""), 12f, SUB))
             if (d !in allowed) b.addView(smallButton("Es un error: permitir") { Prefs.setAdd(this, "allowed_domains", d); DnsVpnService.reload(this); EventLog.add(this, "Dominio permitido a mano: $d"); show(keepScroll = true) })
             else b.addView(text("Permitido por ti", 12f, ACCENT))
             content.addView(b)
@@ -646,6 +683,9 @@ class MainActivity : Activity() {
                 a.vtResult?.let { sb.append("  $it\n") }; a.sha256?.let { sb.append("  SHA-256 $it\n") }
             }
         }
+        val fhs = FileScanner.pending(this); val qs = Quarantine.list(this)
+        if (fhs.isNotEmpty()) { sb.append("\nARCHIVOS SEÑALADOS\n"); fhs.forEach { sb.append("  - ${it.path} — ${it.threat ?: it.why}\n") } }
+        if (qs.isNotEmpty()) { sb.append("\nEN CUARENTENA\n"); qs.forEach { sb.append("  - ${it.name} (${it.threat}) · ${fmtTime(it.time)} · estaba en ${it.path}\n") } }
         sb.append("\nEVENTOS RECIENTES\n"); EventLog.read(this).take(80).forEach { sb.append("$it\n") }
         open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Informe de Centinela").putExtra(Intent.EXTRA_TEXT, sb.toString()), "Compartir informe"))
     }
@@ -668,18 +708,9 @@ class MainActivity : Activity() {
         content.addView(m)
 
         val f = card()
-        val can = MonitorService.canReadFiles(this)
-        f.addView(text("Archivos APK descargados", 16f, TXT, true))
-        f.addView(text("Analiza los instaladores (.apk) que llegan a Descargas, Telegram, WhatsApp o Bluetooth antes de que los abras. " + if (can) "✓ Permiso de archivos concedido." else "Necesita el permiso «Acceso a todos los archivos».", 12.5f, SUB))
-        if (!can) f.addView(smallButton("Conceder acceso a archivos", ACCENT) {
-            if (Build.VERSION.SDK_INT >= 30) open(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")), Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            else requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 2)
-        }.apply { setTextColor(BG) })
-        else {
-            switchRow(f, "Vigilar descargas en tiempo real", null, Prefs.bool(this, "dl_watch", true)) { on, _ -> Prefs.set(this, "dl_watch", on); if (Prefs.monitor(this)) { MonitorService.stop(this); ui.postDelayed({ MonitorService.start(this) }, 500) } }
-            f.addView(smallButton("Analizar ahora los APK guardados") { scanApkFiles() })
-        }
-        f.addView(text("Sin ese permiso también puedes abrir un APK con «Abrir con → Centinela» o compartirlo con la app.", 12f, SUB).apply { setPadding(0, dp(6), 0, 0) })
+        f.addView(text("Archivos y cuarentena", 16f, TXT, true))
+        f.addView(text("El análisis del almacenamiento, la vigilancia de descargas y la cuarentena están en la pestaña Archivos.", 12.5f, SUB))
+        f.addView(smallButton("Abrir Archivos") { tab = 5; show() })
         content.addView(f)
 
         val v = card()
@@ -728,35 +759,97 @@ class MainActivity : Activity() {
 
         val a = card()
         a.addView(text("Qué puede y qué no puede hacer", 16f, TXT, true))
-        a.addView(text("Android no deja a ninguna app (tampoco a los antivirus comerciales) leer la memoria ni los datos privados de otras apps. Centinela detecta por firma, por certificado, por análisis del código del APK, por comportamiento y por reputación en VirusTotal, y bloquea por DNS. No puede poner apps en cuarentena: te lleva a desinstalarlas.\n\nVersión ${packageManager.getPackageInfo(packageName, 0).versionName}", 12.5f, SUB))
+        a.addView(text("Android no deja a ninguna app (tampoco a los antivirus comerciales) leer la memoria ni los datos privados de otras apps. Centinela detecta por firma, por certificado, por reglas sobre el código del APK, por comportamiento, por las conexiones a servidores de control conocidos y por reputación en VirusTotal, y bloquea por DNS. Los archivos peligrosos sí van a cuarentena; las apps ya instaladas no se pueden aislar: te lleva a desinstalarlas (o las congela con Shizuku).\n\nFuentes de la base de amenazas: Echap (stalkerware), MVT/Amnistía Internacional y Citizen Lab (spyware mercenario), Maltrail Trails (revisión MIT), phishing.army, HaGeZi, URLhaus, Exodus Privacy (ODbL).\n\nVersión ${packageManager.getPackageInfo(packageName, 0).versionName}", 12.5f, SUB))
         content.addView(a)
     }
 
-    private fun scanApkFiles() {
-        val dlg = AlertDialog.Builder(this).setTitle("Buscando archivos APK…").setMessage("Descargas, Telegram, WhatsApp, Bluetooth…").setCancelable(false).show()
+    // ---------------------------------------------------------------- tab: archivos
+
+    private fun askFiles() {
+        if (Build.VERSION.SDK_INT >= 30) open(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")), Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        else requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 2)
+    }
+
+    private fun tabFiles() {
+        content.addView(text("Archivos", 22f, TXT, true))
+        val can = MonitorService.canReadFiles(this)
+        if (!can) permCard("Falta el «Acceso a todos los archivos»", "Lo necesito para revisar lo que descargas y poder apartarlo a la cuarentena. Sin él puedes seguir analizando un archivo suelto con «Abrir con → Centinela» o compartiéndolo con la app.", "Conceder") { askFiles() }
+
+        val sum = FileScanner.load(this)
+        val c = card()
+        c.addView(text("Analizar el almacenamiento", 16f, TXT, true))
+        c.addView(text("Busca apps maliciosas (APK) aunque vengan disfrazadas de foto o documento o metidas en un ZIP/XAPK, ejecutables conocidos y APK manipulados para burlar a los analizadores.", 12.5f, SUB))
+        if (sum != null && sum.time > 0) c.addView(text("Último análisis ${if (sum.full) "completo" else "rápido"}: ${fmtTime(sum.time)} · ${"%,d".format(sum.scanned)} archivos en ${sum.secs} s", 12.5f, ACCENT).apply { setPadding(0, dp(6), 0, 0) })
+        if (fileScanning) {
+            fileStatusView = text(fileMsg, 13f, TXT).apply { setPadding(0, dp(8), 0, 0) }
+            c.addView(fileStatusView)
+            c.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }, LinearLayout.LayoutParams(-1, dp(16)).apply { topMargin = dp(6) })
+            c.addView(smallButton("Cancelar") { fileCancel = true })
+        } else if (can) {
+            c.addView(bigButton("Análisis rápido (descargas)") { scanFiles(false) })
+            c.addView(smallButton("Análisis completo del almacenamiento") { scanFiles(true) })
+        }
+        content.addView(c)
+
+        val okSet = FileScanner.allowed(this)
+        val hits = (fileHits ?: sum?.hits.orEmpty()).filter { it.path !in okSet && File(it.path).exists() }
+        if (hits.isNotEmpty()) content.addView(title("Archivos señalados (${hits.size})"))
+        else if (sum != null && sum.time > 0 && !fileScanning) content.addView(text("✓ Ningún archivo peligroso pendiente.", 13.5f, ACCENT).apply { setPadding(dp(4), dp(12), 0, 0) })
+        for (h in hits.take(60)) {
+            val hc = card(if (h.level == 2) Color.parseColor("#4A1420") else WARN)
+            hc.addView(text((if (h.level == 2) "🛑 " else "⚠ ") + h.name, 15f, TXT, true))
+            h.threat?.let { hc.addView(text(it, 13.5f, Color.parseColor("#FFB4BC"), true)) }
+            hc.addView(text(h.why, 12.5f, TXT))
+            hc.addView(text("${h.path} · ${Scanner.fmtBytes(h.size)}", 11f, SUB))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val f = File(h.path)
+            row.addView(smallButton("Cuarentena", ACCENT) { thread { val ok = Quarantine.add(this, f, h.threat ?: h.why.take(60)); post { toast(if (ok) "Movido a la cuarentena" else "No se pudo mover el archivo"); show(keepScroll = true) } } }.apply { setTextColor(BG) })
+            row.addView(smallButton("Borrar") { AlertDialog.Builder(this).setMessage("¿Borrar definitivamente «${h.name}»?").setPositiveButton("Borrar") { _, _ ->
+                val ok = f.delete(); if (ok) EventLog.add(this, "Archivo borrado: ${h.name}"); toast(if (ok) "Borrado" else "No se pudo borrar"); show(keepScroll = true) }.setNegativeButton("Cancelar", null).show() })
+            h.report?.let { r -> row.addView(smallButton("Detalle") { detail(r, fromFile = true) }) }
+            row.addView(smallButton("Es seguro") { FileScanner.allow(this, h.path); EventLog.add(this, "Archivo marcado como seguro: ${h.name}"); show(keepScroll = true) })
+            hc.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            content.addView(hc)
+        }
+
+        val qs = Quarantine.list(this)
+        content.addView(title("Cuarentena (${qs.size})"))
+        if (qs.isEmpty()) content.addView(text("Vacía. Aquí se guardan, sin poder ejecutarse, los archivos peligrosos que Centinela aparta.", 13f, SUB).apply { setPadding(dp(4), dp(6), 0, 0) })
+        for (q in qs.sortedByDescending { it.time }) {
+            val qc = card()
+            qc.addView(text("🔒 " + q.name, 15f, TXT, true))
+            qc.addView(text(q.threat, 13f, LVL[2]))
+            qc.addView(text("${fmtTime(q.time)} · ${Scanner.fmtBytes(q.size)} · estaba en ${q.path}", 11f, SUB))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(smallButton("Eliminar para siempre", LVL[2]) { Quarantine.delete(this, q.id); show(keepScroll = true) })
+            row.addView(smallButton("Restaurar") { AlertDialog.Builder(this).setTitle("¿Restaurar «${q.name}»?").setMessage("Volverá a ${q.path} y Centinela dejará de señalarlo. Hazlo solo si estás seguro de que es un falso positivo.")
+                .setPositiveButton("Restaurar") { _, _ -> thread { val r = Quarantine.restore(this, q.id); post { toast(if (r != null) "Restaurado en ${r.parent}" else "No se pudo restaurar"); show(keepScroll = true) } } }.setNegativeButton("Cancelar", null).show() })
+            qc.addView(row)
+            content.addView(qc)
+        }
+
+        val o = card()
+        o.addView(text("Protección de descargas", 16f, TXT, true))
+        switchRow(o, "Analizar las descargas en tiempo real", "Revisa cada archivo que llega a Descargas, Telegram, WhatsApp o Bluetooth antes de que lo abras. Necesita la vigilancia en tiempo real activada.", Prefs.bool(this, "dl_watch", true)) { on, _ ->
+            Prefs.set(this, "dl_watch", on); if (Prefs.monitor(this)) { MonitorService.stop(this); ui.postDelayed({ MonitorService.start(this) }, 500) } }
+        switchRow(o, "Cuarentena automática", "Las amenazas confirmadas (malware conocido, stalkerware, troyanos) se apartan solas a la cuarentena. Lo sospechoso solo se avisa.", Prefs.bool(this, "auto_quarantine", true)) { on, _ -> Prefs.set(this, "auto_quarantine", on) }
+        if (!Prefs.monitor(this)) o.addView(text("✗ La vigilancia en tiempo real está desactivada (pestaña Ajustes).", 12.5f, LVL[1]))
+        content.addView(o)
+    }
+
+    private fun scanFiles(full: Boolean) {
+        if (fileScanning) return
+        fileScanning = true; fileCancel = false; fileMsg = "Preparando…"
+        show(keepScroll = true)
         thread {
-            val root = Environment.getExternalStorageDirectory()
-            val dirs = listOf(File(root, "Download"), File(root, "Telegram"), File(root, "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents"), File(root, "Bluetooth"), File(root, "Documents"))
-            val files = dirs.filter { it.isDirectory }.flatMap { d -> d.walkTopDown().maxDepth(4).filter { it.isFile && it.name.endsWith(".apk", true) }.take(200).toList() }.distinctBy { it.absolutePath }.take(150)
-            val reps = ArrayList<Pair<File, AppReport?>>()
-            files.forEachIndexed { i, f -> post { dlg.setMessage("${i + 1}/${files.size}: ${f.name}") }; reps += Pair(f, try { Scanner.analyzeApk(this, f) } catch (_: Throwable) { null }) }
-            val bad = reps.count { (it.second?.level ?: 0) >= 1 }
-            EventLog.add(this, "Análisis de archivos: ${files.size} APK, $bad con riesgo")
-            post {
-                try { dlg.dismiss() } catch (_: Exception) {}
-                val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
-                if (reps.isEmpty()) box.addView(TextView(this).apply { text = "No hay archivos APK guardados." })
-                for ((f, r) in reps.sortedByDescending { it.second?.score ?: 1 }) {
-                    box.addView(TextView(this).apply {
-                        text = (when { r == null -> "？ "; r.threat != null -> "🛑 "; r.level == 2 -> "🛑 "; r.level == 1 -> "⚠ "; else -> "✓ " }) + f.name + "\n" +
-                            (if (r == null) "ilegible o corrupto" else "${r.label} — ${r.threat ?: "riesgo ${r.score}/100"}" + (r.verified?.let { " · firma oficial" } ?: ""))
-                        textSize = 13.5f; setPadding(0, dp(8), 0, 0)
-                        if (r != null) setOnClickListener { detail(r, fromFile = true) }
-                    })
-                    if (r == null || r.level >= 1) box.addView(Button(this).apply { text = "Borrar archivo"; isAllCaps = false; setOnClickListener { val ok = f.delete(); toast(if (ok) "Borrado" else "No se pudo borrar"); if (ok) { isEnabled = false; text = "Borrado" } } })
-                }
-                AlertDialog.Builder(this).setTitle("${reps.size} APK · $bad con riesgo").setView(ScrollView(this).apply { addView(box) }).setPositiveButton("Cerrar", null).show()
+            val s = try { FileScanner.scan(this, full, { n, dir -> fileMsg = "${"%,d".format(n)} archivos · $dir"; post { fileStatusView?.text = fileMsg } }, { fileCancel }) }
+                catch (e: Throwable) { EventLog.add(this, "Error analizando archivos: ${e.message}"); null }
+            fileScanning = false
+            if (s != null) {
+                fileHits = s.hits
+                EventLog.add(this, "Análisis ${if (full) "completo" else "rápido"} de archivos: ${s.scanned} archivos en ${s.secs} s, ${s.hits.size} señalados" + if (fileCancel) " (cancelado)" else "")
             }
+            post { show(keepScroll = true) }
         }
     }
 }

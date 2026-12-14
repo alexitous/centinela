@@ -10,6 +10,7 @@ import java.util.zip.ZipOutputStream
 class LogicTest {
     companion object {
         @JvmStatic @BeforeClass fun load() { ThreatDb.loadDir(File("src/main/assets/db")) }
+        const val PEGASUS = "weather4free.com"
     }
 
     @Test fun iocLookups() {
@@ -87,6 +88,84 @@ class LogicTest {
         assertTrue(clean.flags.isEmpty()); assertEquals("360 Jiagu", clean.packer)
     }
 
+    @Test fun controlServers() {
+        val c = ThreatDb.c2Info("panel.jabixohetede.tk")!!
+        assertEquals("Cerberus", c.name); assertEquals("banker", c.type); assertEquals("troyano bancario", c.label); assertTrue(c.infection)
+        assertEquals("stalker", ThreatDb.c2Info("1ca43.appspot.com")!!.type)
+        assertEquals("spy", ThreatDb.c2Info(PEGASUS)!!.type)
+        assertTrue(ThreatDb.c2Info(PEGASUS)!!.name.contains("Pegasus"))
+        for (ok in listOf("google.com", "www.bbva.es", "github.com", "play.google.com", "web.whatsapp.com", "tk", "appspot.com")) assertNull(ok, ThreatDb.c2Info(ok))
+        assertEquals(2, LinkCheck.check("https://jabixohetede.tk/gate.php", emptySet())!!.level)
+        assertTrue(ThreatDb.rules.size >= 10 && ThreatDb.trackers.size > 200 && ThreatDb.targets.size > 30)
+        assertNotNull(ThreatDb.publicKeyName("61ED377E85D386A8DFEE6B864BD85B0BFAA5AF81"))
+        assertNull(ThreatDb.publicKeyName("31a6ececd97cf39bc4126b8745cd94a7c30bf81c"))
+    }
+
+    @Test fun automaton() {
+        val a = Automaton(listOf("he", "she", "his", "hers", "x/y.z"))
+        fun run(t: String): Set<Int> { val h = BooleanArray(a.size); val b = t.toByteArray(Charsets.ISO_8859_1); a.scan(b, b.size, 0, h); return h.indices.filter { h[it] }.toSet() }
+        assertEquals(setOf(0, 1, 3), run("ushers"))
+        assertEquals(setOf(2, 4), run("\u0000his\u00ffx/y.z"))
+        assertEquals(emptySet<Int>(), run("xyz h e s"))
+        // el estado se conserva entre bloques
+        val h = BooleanArray(a.size); var st = a.scan("sh".toByteArray(), 2, 0, h); st = a.scan("e".toByteArray(), 1, st, h)
+        assertTrue(h[1] && h[0])
+    }
+
+    private fun zipWith(vararg entries: Pair<String, ByteArray>): File {
+        val f = File.createTempFile("test", ".apk")
+        ZipOutputStream(f.outputStream()).use { z -> for ((n, b) in entries) { z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() } }
+        return f
+    }
+
+    @Test fun rulesTrackersTargets() {
+        val dex = "\u0000Lcom/metasploit/stage/Payload;\u0000Lcom/google/firebase/analytics/FirebaseAnalytics;\u0000com.paypal.android.p2pmobile\u0000com.bbva.bbvacontigo\u0000" +
+            "com.revolut.revolut\u0000com.binance.dev\u0000com.coinbase.android\u0000de.number26.android\u0000com.android.permissioncontroller:id/permission_allow_button\u0000lockNow\u0000"
+        val f = zipWith("classes.dex" to dex.toByteArray(), "lib/arm64-v8a/libfrida-gadget.so" to ByteArray(8))
+        val r = StaticAnalyzer.analyze(listOf(f.absolutePath), null)
+        assertTrue(r.rules.toString(), r.rules.containsAll(setOf("msf", "autogrant", "frida")))
+        assertFalse("locker necesita también resetPassword", "locker" in r.rules)
+        assertTrue(r.trackers.toString(), r.trackers.any { it.contains("Firebase") })
+        assertTrue(r.targets.toString(), r.targets.containsAll(listOf("PayPal", "BBVA", "Revolut", "Binance", "Coinbase", "N26")))
+        assertNull(r.zip)
+        val d = StaticAnalyzer.analyzeDex(dex.byteInputStream(Charsets.ISO_8859_1))
+        assertTrue("msf" in d.rules)
+        f.delete()
+        val clean = zipWith("classes.dex" to "Lcom/ejemplo/linterna/Main;".toByteArray())
+        val c = StaticAnalyzer.analyze(listOf(clean.absolutePath), null)
+        assertTrue(c.rules.isEmpty() && c.trackers.isEmpty() && c.targets.isEmpty() && c.flags.isEmpty())
+        clean.delete()
+    }
+
+    @Test fun zipTricks() {
+        val f = zipWith("AndroidManifest.xml" to ByteArray(300) { 7 }, "classes.dex" to ByteArray(300) { 9 }, "res/a.png" to ByteArray(50))
+        assertNull(ZipCheck.inspect(f.absolutePath))
+        val b = f.readBytes()
+        // cabecera central de AndroidManifest.xml: método de compresión inexistente (truco «BadPack»)
+        var i = b.size - 4
+        var patched = false
+        while (i >= 0) {
+            if (b[i] == 0x50.toByte() && b[i + 1] == 0x4b.toByte() && b[i + 2] == 1.toByte() && b[i + 3] == 2.toByte() && String(b, i + 46, 19) == "AndroidManifest.xml") { b[i + 10] = 0x63; b[i + 11] = 0x12; patched = true; break }
+            i--
+        }
+        assertTrue(patched)
+        f.writeBytes(b)
+        assertNotNull(ZipCheck.inspect(f.absolutePath))
+        assertNotNull(StaticAnalyzer.analyze(listOf(f.absolutePath), null).zip)
+        f.delete()
+        assertNull(ZipCheck.inspect("/nonexistent.apk"))
+    }
+
+    @Test fun eicar() {
+        val e = "X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR-" + "STANDARD-ANTIVIRUS-TEST-FILE!\$H+H*"
+        assertEquals(68, e.length)
+        assertTrue(FileScanner.isEicar(e.toByteArray()))
+        assertTrue(FileScanner.isEicar((e + "\r\n").toByteArray()))
+        assertFalse(FileScanner.isEicar((e + "x").toByteArray()))
+        assertFalse(FileScanner.isEicar(e.replace('X', 'Y').toByteArray()))
+        assertFalse(FileScanner.isEicar(ByteArray(10)))
+    }
+
     private fun query(name: String): ByteArray {
         val dns = java.io.ByteArrayOutputStream()
         dns.write(byteArrayOf(0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1))
@@ -128,5 +207,19 @@ class LogicTest {
     @Test fun shizukuParsing() {
         val dump = File("src/test/resources/appops_camera.txt").takeIf { it.exists() }?.readText() ?: return
         assertEquals(listOf("com.android.camera2"), Sh.parseActive(dump))
+    }
+
+    /** Control de falsos positivos con APK reales: APK_DIR=/carpeta gradle testDebugUnitTest (resultado en build/realapks.txt). */
+    @Test fun realApks() {
+        val dir = System.getenv("APK_DIR")?.let { File(it) }?.takeIf { it.isDirectory } ?: return
+        val sb = StringBuilder()
+        for (f in dir.listFiles().orEmpty().filter { it.name.endsWith(".apk") }.sortedBy { it.name }) {
+            val t = System.currentTimeMillis()
+            val r = StaticAnalyzer.analyze(listOf(f.absolutePath), null)
+            sb.append("${f.name} (${f.length() shr 20} MB, ${System.currentTimeMillis() - t} ms)\n  flags=${r.flags} rat=${r.rat} packer=${r.packer} zip=${r.zip} embedded=${r.embedded}\n  rules=${r.rules} targets=${r.targets}\n  trackers=${r.trackers}\n")
+            assertNull(f.name, r.zip)
+            assertTrue(f.name, ThreatDb.rules.none { it.id in r.rules && it.sev >= 3 })
+        }
+        File("build/realapks.txt").writeText(sb.toString())
     }
 }

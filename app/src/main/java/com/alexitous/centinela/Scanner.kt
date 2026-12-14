@@ -53,6 +53,8 @@ class AppReport(
     var verified: String? = null
     /** Ruta si el informe es de un archivo APK sin instalar. */
     var apkPath: String? = null
+    /** Rastreadores de publicidad/analítica que lleva dentro (Exodus Privacy). */
+    var trackers: List<String> = emptyList()
     val score: Int get() = if (threat != null) 100 else findings.sumOf { it.points }.coerceIn(0, 100)
     val level: Int get() = when { threat != null -> 2; trusted -> 0; score >= 60 -> 2; score >= 30 -> 1; else -> 0 }
 
@@ -62,6 +64,7 @@ class AppReport(
         put("fg", fgMinutes7d); put("fgs", fgServiceMinutes7d)
         put("brx", bgRxBytes); put("btx", bgTxBytes); put("frx", fgRxBytes); put("ftx", fgTxBytes)
         put("vt", vtResult ?: ""); put("threat", threat ?: ""); put("trusted", trusted); put("verified", verified ?: "")
+        put("tr", JSONArray(trackers))
         put("f", JSONArray().apply { findings.forEach { put(JSONObject().put("t", it.text).put("p", it.points).put("x", it.fix ?: "")) } })
     }
 
@@ -72,6 +75,7 @@ class AppReport(
             bgRxBytes = o.optLong("brx"); bgTxBytes = o.optLong("btx"); fgRxBytes = o.optLong("frx"); fgTxBytes = o.optLong("ftx")
             vtResult = o.optString("vt").ifBlank { null }; threat = o.optString("threat").ifBlank { null }
             trusted = o.optBoolean("trusted"); verified = o.optString("verified").ifBlank { null }
+            o.optJSONArray("tr")?.let { a -> trackers = List(a.length()) { a.getString(it) } }
             o.optJSONArray("f")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { findings += Finding(it.getString("t"), it.optInt("p"), it.optString("x").ifBlank { null }) } }
         }
     }
@@ -310,6 +314,7 @@ object Scanner {
         val sysCerts: Set<String>,
         val trusted: Set<String>,
         val staticCache: JSONObject,
+        val netIoc: JSONObject = JSONObject(),
     )
 
     fun enabledA11y(ctx: Context): Set<String> = (Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "")
@@ -329,19 +334,21 @@ object Scanner {
         val end = System.currentTimeMillis()
         return ScanCtx(enabledA11y(ctx), enabledNotif(ctx), activeAdmins(ctx), sms,
             if (behaviour) usageMap(ctx) else emptyMap(), if (behaviour) netMap(ctx, end - 7 * DAY, end) else emptyMap(),
-            systemCerts(ctx), Prefs.trusted(ctx), Store.obj(ctx, "static_cache.json"))
+            systemCerts(ctx), Prefs.trusted(ctx), Store.obj(ctx, "static_cache.json"), Store.obj(ctx, "netioc.json"))
     }
 
     fun saveStaticCache(ctx: Context, c: ScanCtx) = Store.write(ctx, "static_cache.json", c.staticCache.toString())
 
     private fun staticFor(pkg: String, stamp: Long, paths: List<String>, appClass: String?, c: ScanCtx?): StaticResult {
-        c?.staticCache?.optJSONObject(pkg)?.takeIf { it.optLong("t") == stamp && it.optInt("v") == 2 }?.let { o ->
+        val sig = ThreatDb.rulesSig
+        c?.staticCache?.optJSONObject(pkg)?.takeIf { it.optLong("t") == stamp && it.optInt("v") == 3 && it.optInt("rs") == sig }?.let { o ->
             fun list(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-            return StaticResult(list("f").toSet(), list("e"), o.optString("p").ifBlank { null }, o.optString("r").ifBlank { null })
+            return StaticResult(list("f").toSet(), list("e"), o.optString("p").ifBlank { null }, o.optString("r").ifBlank { null },
+                list("ru").toSet(), list("tk"), list("tg"), o.optString("z").ifBlank { null })
         }
         val r = StaticAnalyzer.analyze(paths, appClass)
-        c?.staticCache?.put(pkg, JSONObject().put("t", stamp).put("v", 2).put("f", JSONArray(r.flags.toList())).put("e", JSONArray(r.embedded))
-            .put("p", r.packer ?: "").put("r", r.rat ?: ""))
+        c?.staticCache?.put(pkg, JSONObject().put("t", stamp).put("v", 3).put("rs", sig).put("f", JSONArray(r.flags.toList())).put("e", JSONArray(r.embedded))
+            .put("p", r.packer ?: "").put("r", r.rat ?: "").put("ru", JSONArray(r.rules.toList())).put("tk", JSONArray(r.trackers)).put("tg", JSONArray(r.targets)).put("z", r.zip ?: ""))
         return r
     }
 
@@ -353,9 +360,11 @@ object Scanner {
         val pkg = r.pkg
         // --- base de amenazas
         if (!r.system) {
-            val ioc = ThreatDb.iocForPackage(pkg)?.takeIf { !vendorSigned } ?: certs.sha1.firstNotNullOfOrNull { ThreatDb.iocForCert(it) }
+            val ioc = certs.sha1.firstNotNullOfOrNull { ThreatDb.iocForCert(it) } ?: certs.sha256.firstNotNullOfOrNull { ThreatDb.iocForCert256(it) }
+                ?: ThreatDb.iocForPackage(pkg)?.takeIf { !vendorSigned }
             if (ioc != null) {
-                if (ioc.stalker) { r.threat = "Stalkerware ${ioc.name}"; add("STALKERWARE conocido: «${ioc.name}». Es una app de espionaje: quien la instaló puede leer tus mensajes, ubicación y llamadas", 100, "uninstall") }
+                if (ioc.type == "spyware" && fromStore) add("Su paquete coincide con el del programa espía «${ioc.name}» (instalada desde una tienda: puede ser una coincidencia de nombre)", 35, "uninstall")
+                else if (ioc.stalker) { r.threat = "${ioc.kind} ${ioc.name}"; add("${ioc.kind.uppercase()} conocido: «${ioc.name}». Es una app de espionaje: quien la instaló puede leer tus mensajes, ubicación y llamadas", 100, "uninstall") }
                 else add("App de monitorización/control parental conocida («${ioc.name}»): permite a otra persona ver tu actividad", 35, "uninstall")
             }
             ThreatDb.lookupHash(r.sha256)?.let { name ->
@@ -380,11 +389,35 @@ object Scanner {
         }
         if (vendorSigned && r.verified == null && !r.system) r.verified = "fabricante/Google"
 
+        if (!r.system && !vendorSigned) certs.sha1.firstNotNullOfOrNull { ThreatDb.publicKeyName(it) }?.let {
+            add("Firmada con la $it: cualquiera puede firmar apps con ella, así que no identifica a ningún desarrollador", 25, null) }
+
         // --- análisis estático
         if (st == null || r.system) return
+        r.trackers = st.trackers
         val sw = if (fromStore || r.verified != null) 0.5 else 1.0
         fun sadd(t: String, p: Int) = add(t, (p * sw).toInt(), null)
-        st.rat?.let { sadd("Su código contiene la herramienta de control remoto «$it» (RAT)", 60) }
+        st.zip?.let { add("El APK está manipulado para que las herramientas de análisis no puedan abrirlo ($it)", 35, null) }
+        var confirmed = false
+        val smsReq = requested.any { it == Manifest.permission.READ_SMS || it == Manifest.permission.RECEIVE_SMS || it == Manifest.permission.SEND_SMS }
+        for (rule in ThreatDb.rules) {
+            if (rule.id !in st.rules) continue
+            val ctxOk = rule.need.all { when (it) {
+                "a11y" -> declaresA11y; "admin" -> declaresAdmin; "sms" -> smsReq; "notstore" -> !fromStore
+                "overlay" -> Manifest.permission.SYSTEM_ALERT_WINDOW in requested; "install" -> Manifest.permission.REQUEST_INSTALL_PACKAGES in requested
+                else -> false } }
+            if (!ctxOk) continue
+            if (rule.sev >= 3 && r.verified == null) {
+                confirmed = true
+                r.threat = r.threat ?: (rule.name ?: "Malware")
+                add("MALWARE: ${rule.text}", 100, "uninstall")
+            } else sadd(rule.text, if (rule.sev >= 3) 30 else rule.pts)
+        }
+        if (!confirmed) st.rat?.let { sadd("Su código contiene la herramienta de control remoto «$it» (RAT)", 60) }
+        if (st.targets.size >= 5) {
+            sadd("Su código cita ${st.targets.size} apps de banca y criptomonedas (${st.targets.take(4).joinToString()}…): los troyanos bancarios llevan esa lista para saber a quién suplantar", 22)
+            if (declaresA11y || Manifest.permission.SYSTEM_ALERT_WINDOW in requested) sadd("…y además puede leer la pantalla o dibujar encima de esas apps", 18)
+        }
         st.packer?.let { sadd("Empaquetada con $it: su código real va cifrado para que no se pueda analizar", if (fromStore) 8 else 18) }
         val dyn = "dcl" in st.flags
         if (st.embedded.isNotEmpty() && dyn) {
@@ -522,6 +555,12 @@ object Scanner {
             if (r.bgRxBytes > 500 * mb && unused) add("Descargó ${fmtBytes(r.bgRxBytes)} en segundo plano sin usarla", 8)
             if (r.fgServiceMinutes7d > 24 * 60 && unused) add("Se mantuvo activa ${r.fgServiceMinutes7d / 60} h en segundo plano esta semana sin abrirla", 10)
         }
+        // contactó con un servidor de control conocido (lo vio el Escudo web)
+        c.netIoc.optJSONObject(pkg)?.takeIf { System.currentTimeMillis() - it.optLong("t") < 30 * DAY }?.let { o ->
+            val strong = !system && !fromStore && r.verified == null
+            f += Finding("Intentó conectar con ${o.optString("d")}, servidor del ${o.optString("l", "malware")} «${o.optString("n")}» (${SimpleDateFormat("dd/MM", Locale.getDefault()).format(java.util.Date(o.optLong("t")))})",
+                if (strong) 70 else 25, if (strong) "uninstall" else null)
+        }
         // VirusTotal en caché (sin gastar cuota)
         r.sha256?.let { h -> VirusTotal.cached(ctx, h)?.let { applyVt(r, it) } }
         return r
@@ -559,6 +598,11 @@ object Scanner {
         r.version = info.versionName ?: ""
         r.sha256 = sha256(path)
         val certs = certsOf(info)
+        // una actualización de Centinela firmada con nuestra misma clave: sus propias reglas no cuentan como hallazgos
+        if (info.packageName == ctx.packageName && certs.sha256.isNotEmpty() && certs.sha256.any { it in certsOf(fullInfo(pm, ctx.packageName)).sha256 }) {
+            r.verified = "Centinela"
+            return r
+        }
         val vendorSigned = certs.sha256.any { it in systemCerts(ctx) }
         val requested = info.requestedPermissions.orEmpty().toHashSet()
         val services = info.services.orEmpty(); val receivers = info.receivers.orEmpty()
@@ -661,6 +705,7 @@ object ScanRunner {
         if (r == null) return -1
         var s = 100.0 - r.device.score * 0.5
         for (a in r.apps) { if (a.system && a.threat == null) continue; s -= when { a.threat != null -> 45.0; a.level == 2 -> 12.0; a.level == 1 -> 3.0; else -> 0.0 } }
+        s -= minOf(30, FileScanner.pending(ctx).count { it.level == 2 } * 10)
         if (!Prefs.monitor(ctx)) s -= 5
         if (!Prefs.webShield(ctx)) s -= 5
         return s.toInt().coerceIn(0, 100)

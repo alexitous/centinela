@@ -13,15 +13,30 @@ import java.text.Normalizer
  *  - hashes.bin    SHA-256 (16 primeros bytes) de APKs maliciosos conocidos + índice de nombre
  *  - domains.bin   FNV-1a 64 de dominios de phishing/malware, ordenados
  *  - brands.json   apps oficiales conocidas: paquete -> certificados SHA-256 legítimos (assetlinks.json)
+ *  - c2.bin        FNV-1a 64 de servidores de control de malware Android + índice de familia
+ *  - rules.json    reglas de detección sobre el código, certificados públicos, apps objetivo de troyanos
+ *                  bancarios, rastreadores (Exodus Privacy) y nombres de familia
  */
 object ThreatDb {
-    class Ioc(val name: String, val type: String) { val stalker get() = type != "watchware" }
+    class Ioc(val name: String, val type: String) {
+        val stalker get() = type != "watchware"
+        val kind get() = if (type == "spyware") "Programa espía" else "Stalkerware"
+    }
+    /** Regla sobre el código de un APK. sev 3 = amenaza confirmada, 2 = riesgo alto, 1 = indicio. */
+    class Rule(val id: String, val name: String?, val sev: Int, val pts: Int, val all: List<String>, val any: List<String>, val min: Int,
+               val libs: List<String>, val need: Set<String>, val text: String)
+    class Tracker(val name: String, val cat: String, val sigs: List<String>)
+    /** Servidor de control conocido: familia y tipo («troyano bancario», «stalkerware»…). */
+    class C2(val name: String, val type: String, val label: String) {
+        /** Las webs que reparten apps falsas no implican que el móvil esté infectado. */
+        val infection get() = type != "phish"
+    }
     class Brand(val name: String, val names: Set<String>, val domains: Set<String>, val pkgs: Map<String, Set<String>>, val keyword: String?) {
         val certs: Set<String> by lazy { pkgs.values.flatten().toSet() }
     }
 
     const val BASE_URL = "https://github.com/alexitous/centinela/releases/download/db/"
-    private val FILES = listOf("ioc.json", "brands.json", "hashes.bin", "hashnames.json", "domains.bin", "meta.json")
+    private val FILES = listOf("ioc.json", "brands.json", "hashes.bin", "hashnames.json", "domains.bin", "c2.bin", "rules.json", "meta.json")
     private val GENERIC = setOf("orange", "marca", "signal", "claude", "brave", "opera", "phantom", "medium", "steam", "google",
         "amazon", "samsung", "yahoo", "adobe", "canva", "notion", "slack", "github", "chase", "teams", "office", "ledger", "kraken",
         "trust", "garmin", "tesla", "indeed", "quora", "kayak", "proton", "skype", "badoo", "bumble", "strava", "shazam", "deezer",
@@ -41,6 +56,17 @@ object ThreatDb {
     private var brandByName = HashMap<String, Brand>()
     private var brandKeywords = HashMap<String, Brand>()
     private var brandDomains = HashSet<String>()
+    private var cert256Ioc = HashMap<String, Ioc>()
+    private var c2bin = ByteArray(0)
+    private var fams: List<Pair<String, String>> = emptyList()
+    private var typeLabels: Map<String, String> = emptyMap()
+    private var badCerts: Map<String, String> = emptyMap()
+    var rules: List<Rule> = emptyList(); private set
+    var trackers: List<Tracker> = emptyList(); private set
+    /** Marca -> paquetes de sus apps de banca/cripto (lo que buscan suplantar los troyanos bancarios). */
+    var targets: List<Pair<String, List<String>>> = emptyList(); private set
+    /** Cambia cuando cambian las reglas: invalida la caché del análisis estático. */
+    var rulesSig = 0; private set
 
     val version: Int get() = meta.optInt("version")
 
@@ -66,13 +92,14 @@ object ThreatDb {
     private fun load(ctx: Context?, dir: File?) {
         fun bytes(n: String): ByteArray = if (dir != null) File(dir, n).readBytes() else ctx!!.assets.open("db/$n").use { it.readBytes() }
         val m = JSONObject(String(bytes("meta.json")))
-        val pk = HashMap<String, Ioc>(); val ce = HashMap<String, Ioc>(); val cc = HashMap<String, String>()
+        val pk = HashMap<String, Ioc>(); val ce = HashMap<String, Ioc>(); val cc = HashMap<String, String>(); val c256 = HashMap<String, Ioc>()
         val apps = JSONObject(String(bytes("ioc.json"))).getJSONArray("apps")
         for (i in 0 until apps.length()) {
             val a = apps.getJSONObject(i)
             val ioc = Ioc(a.getString("n"), a.optString("t", "stalkerware"))
             a.optJSONArray("p")?.let { for (j in 0 until it.length()) pk[it.getString(j)] = ioc }
             a.optJSONArray("c")?.let { for (j in 0 until it.length()) ce[it.getString(j).lowercase()] = ioc }
+            a.optJSONArray("c256")?.let { for (j in 0 until it.length()) c256[it.getString(j).uppercase()] = ioc }
             if (ioc.stalker) a.optJSONArray("d")?.let { for (j in 0 until it.length()) cc[it.getString(j)] = ioc.name }
         }
         val hb = bytes("hashes.bin")
@@ -97,14 +124,37 @@ object ThreatDb {
             names.forEach { if (it.length >= 3 && it !in bn) bn[it] = b }
             if (kw != null) bk[kw] = b
         }
+        // ficheros añadidos en la versión 3: si faltan (base antigua) se sigue sin ellos
+        var cb = ByteArray(0); var fl: List<Pair<String, String>> = emptyList(); var tl: Map<String, String> = emptyMap(); var bc: Map<String, String> = emptyMap()
+        var rl: List<Rule> = emptyList(); var tr: List<Tracker> = emptyList(); var tg: List<Pair<String, List<String>>> = emptyList(); var sig = 0
+        try {
+            fun strs(a: JSONArray?): List<String> = if (a == null) emptyList() else List(a.length()) { a.getString(it) }
+            val ro = JSONObject(String(bytes("rules.json")))
+            rl = ro.optJSONArray("rules")?.let { a -> List(a.length()) { i -> a.getJSONObject(i).let { o ->
+                val any = strs(o.optJSONArray("any"))
+                Rule(o.getString("id"), o.optString("name").ifBlank { null }, o.optInt("sev", 1), o.optInt("pts", 10), strs(o.optJSONArray("all")), any,
+                    o.optInt("min", 1), strs(o.optJSONArray("libs")), strs(o.optJSONArray("need")).toSet(), o.optString("text")) } } } ?: emptyList()
+            bc = HashMap<String, String>().apply { ro.optJSONArray("certs")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { put(it.getString("sha1").lowercase(), it.getString("name")) } } }
+            tg = ro.optJSONObject("targets")?.let { t -> t.keys().asSequence().map { k -> Pair(k, strs(t.getJSONArray(k))) }.toList() } ?: emptyList()
+            tr = ro.optJSONArray("trackers")?.let { a -> List(a.length()) { i -> a.getJSONArray(i).let { Tracker(it.getString(0), it.getString(1), strs(it.getJSONArray(2))) } } } ?: emptyList()
+            fl = ro.optJSONArray("fam")?.let { a -> List(a.length()) { i -> a.getJSONArray(i).let { Pair(it.getString(0), it.getString(1)) } } } ?: emptyList()
+            tl = HashMap<String, String>().apply { ro.optJSONObject("types")?.let { t -> t.keys().forEach { k -> put(k, t.getString(k)) } } }
+            sig = (ro.optJSONArray("rules").toString() + ro.optJSONObject("targets") + ro.optJSONArray("trackers")).hashCode()
+            cb = bytes("c2.bin").also { require(it.size % 10 == 0) }
+        } catch (_: Exception) {}
         meta = m; pkgIoc = pk; certIoc = ce; c2 = cc; hashes = hb; hashNames = hn; domains = dl
         brands = bl; brandByPkg = bp; brandByName = bn; brandKeywords = bk; brandDomains = bd
+        cert256Ioc = c256; c2bin = cb; fams = fl; typeLabels = tl; badCerts = bc; rules = rl; trackers = tr; targets = tg; rulesSig = sig
     }
 
     // ------------------------------------------------------------ consultas
 
     fun iocForPackage(pkg: String): Ioc? = pkgIoc[pkg]
     fun iocForCert(sha1: String): Ioc? = certIoc[sha1.lowercase()]
+    fun iocForCert256(sha256: String): Ioc? = cert256Ioc[sha256.uppercase()]
+    /** Nombre de la clave si el certificado (SHA-1) es una clave pública que cualquiera puede usar. */
+    fun publicKeyName(sha1: String): String? = badCerts[sha1.lowercase()]
+    fun typeLabel(type: String): String = typeLabels[type] ?: "malware"
 
     /** Nombre de la amenaza si el SHA-256 está en la base de malware conocido. */
     fun lookupHash(sha256: String?): String? {
@@ -143,12 +193,31 @@ object ThreatDb {
         return false
     }
 
-    /** Familia de stalkerware si el host es uno de sus servidores. */
-    fun c2Family(host: String): String? {
+    /** Familia de malware si el host (o un dominio padre) es uno de sus servidores de control. */
+    fun c2Info(host: String): C2? {
         var h = host.lowercase().trimEnd('.')
-        while (h.count { it == '.' } >= 1) { c2[h]?.let { return it }; h = h.substringAfter('.') }
+        val n = c2bin.size / 10
+        val bb = if (n > 0) ByteBuffer.wrap(c2bin) else null
+        while (h.count { it == '.' } >= 1) {
+            c2[h]?.let { return C2(it, "stalker", "stalkerware") }
+            if (bb != null) {
+                val key = fnv(h); var lo = 0; var hi = n - 1
+                while (lo <= hi) {
+                    val mid = (lo + hi) ushr 1
+                    val v = bb.getLong(mid * 10)
+                    if (v == key) {
+                        val f = fams.getOrNull(bb.getShort(mid * 10 + 8).toInt() and 0xffff) ?: return C2("malware Android", "malware", "malware")
+                        return C2(f.first, f.second, typeLabel(f.second))
+                    }
+                    if (v < key) lo = mid + 1 else hi = mid - 1
+                }
+            }
+            h = h.substringAfter('.')
+        }
         return null
     }
+
+    fun c2Family(host: String): String? = c2Info(host)?.name
 
     fun brandOfPackage(pkg: String): Brand? = brandByPkg[pkg]
 
@@ -215,6 +284,7 @@ object ThreatDb {
         } catch (e: Exception) { "No se pudo actualizar la base de amenazas: ${e.message}" }
     }
 
-    fun summary(): String = "${meta.optInt("families")} familias de stalkerware, ${meta.optInt("hashes")} hashes, " +
-        "${"%,d".format(meta.optInt("domains"))} dominios maliciosos, ${meta.optInt("brandPackages")} apps oficiales verificables (${meta.optString("generated")})"
+    fun summary(): String = "${meta.optInt("families")} familias de stalkerware y spyware, ${"%,d".format(meta.optInt("hashes"))} hashes, " +
+        "${"%,d".format(meta.optInt("domains"))} dominios de phishing/malware, ${"%,d".format(c2bin.size / 10)} servidores de control de ${fams.size} familias de malware, " +
+        "${rules.size} reglas de código, ${trackers.size} rastreadores, ${meta.optInt("brandPackages")} apps oficiales verificables (${meta.optString("generated")})"
 }

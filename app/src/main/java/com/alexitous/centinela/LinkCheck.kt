@@ -41,7 +41,7 @@ object LinkCheck {
         var h = host; var userAllowed = false
         while (true) { if (h in allowed) { userAllowed = true; break }; if (!h.contains('.')) break; h = h.substringAfter('.') }
         if (!userAllowed) {
-            ThreatDb.c2Family(host)?.let { hit(2, "Servidor del stalkerware «$it»") }
+            ThreatDb.c2Info(host)?.let { hit(2, if (it.infection) "Servidor de control del ${it.label} «${it.name}»" else "Web que reparte malware (${it.name})") }
             if (ThreatDb.domainBlocked(host)) hit(2, "Está en las listas negras de phishing/malware")
         }
         val authority = url.substringAfter("://", url).substringBefore('/')

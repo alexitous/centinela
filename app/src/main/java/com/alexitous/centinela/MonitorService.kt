@@ -243,20 +243,19 @@ class MonitorService : Service() {
         } catch (e: Exception) { EventLog.add(this, "No se pudo analizar $pkg: ${e.message}") }
     }
 
-    private fun report(r: AppReport, origin: String) {
+    private fun report(r: AppReport, origin: String, tab: Int = 1) {
         val top = r.findings.filter { it.points > 0 }.sortedByDescending { it.points }.take(3).joinToString("; ") { it.text }
         when {
-            r.threat != null -> Notify.alert(this, "🛑 MALWARE: ${r.label}", "$origin. ${r.threat}. $top")
+            r.threat != null -> Notify.alert(this, "🛑 MALWARE: ${r.label}", "$origin. ${r.threat}. $top", tab = tab)
             r.trusted -> {}
-            r.level == 2 -> Notify.alert(this, "🛑 Riesgo ALTO: ${r.label} (${r.score}/100)", "$origin. $top")
-            r.level == 1 -> Notify.alert(this, "⚠ Riesgo medio: ${r.label} (${r.score}/100)", "$origin. $top", info = true)
+            r.level == 2 -> Notify.alert(this, "🛑 Riesgo ALTO: ${r.label} (${r.score}/100)", "$origin. $top", tab = tab)
+            r.level == 1 -> Notify.alert(this, "⚠ Riesgo medio: ${r.label} (${r.score}/100)", "$origin. $top", info = true, tab = tab)
         }
     }
 
     private fun apkDirs(): List<File> {
         val root = Environment.getExternalStorageDirectory()
-        return listOf(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), File(root, "Download/Telegram"),
-            File(root, "Telegram/Telegram Documents"), File(root, "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents"), File(root, "Bluetooth")).filter { it.isDirectory }
+        return (FileScanner.quickDirs().filter { it.name != "Documents" && it.name != "Telegram" } + File(root, "Telegram/Telegram Documents").takeIf { it.isDirectory }).filterNotNull()
     }
 
     /** Tres vías para enterarse de un APK nuevo: inotify, avisos de MediaStore y un repaso cada minuto. */
@@ -266,7 +265,7 @@ class MonitorService : Service() {
         pollDownloads(baseline = true)
         for (d in dirs) {
             val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO
-            val cb = { path: String? -> if (path != null && path.endsWith(".apk", true)) { val f = File(d, path); worker.postDelayed({ scanFile(f) }, 1500) } }
+            val cb = { path: String? -> if (path != null && !path.endsWith(".crdownload") && !path.endsWith(".part") && !path.startsWith(".pending")) { val f = File(d, path); worker.postDelayed({ scanFile(f) }, 1500) } }
             @Suppress("DEPRECATION")
             val fo = if (Build.VERSION.SDK_INT >= 29) object : FileObserver(d, mask) { override fun onEvent(event: Int, path: String?) { cb(path) } }
             else object : FileObserver(d.absolutePath, mask) { override fun onEvent(event: Int, path: String?) { cb(path) } }
@@ -279,7 +278,7 @@ class MonitorService : Service() {
             contentResolver.registerContentObserver(android.provider.MediaStore.Files.getContentUri("external"), true, mediaObs!!)
         } catch (_: Throwable) {}
         watchingDl = true
-        EventLog.add(this, "Vigilando descargas de APK en ${dirs.size} carpeta(s)")
+        EventLog.add(this, "Vigilando archivos descargados en ${dirs.size} carpeta(s)")
     }
 
     private val dlPoll = Runnable { try { pollDownloads(false) } catch (_: Throwable) {} }
@@ -287,23 +286,37 @@ class MonitorService : Service() {
     private fun pollDownloads(baseline: Boolean) {
         if (!canReadFiles(this)) return
         for (d in apkDirs()) for (f in d.listFiles().orEmpty()) {
-            if (!f.isFile || !f.name.endsWith(".apk", true)) continue
+            if (!f.isFile) continue
             if (baseline) scannedFiles[f.absolutePath] = f.length() + f.lastModified() else scanFile(f)
         }
     }
 
     private fun scanFile(f: File) {
         try {
-            if (!f.isFile || f.length() < 1024) return
+            if (!f.isFile || f.length() < 60) return
             val stamp = f.length() + f.lastModified()
             if (scannedFiles[f.absolutePath] == stamp) return
             scannedFiles[f.absolutePath] = stamp
-            val r = Scanner.analyzeApk(this, f)
-            if (r == null) { EventLog.add(this, "APK descargado ilegible o corrupto: ${f.name}"); return }
-            val key = Prefs.vtKey(this)
-            if (r.threat == null && key.isNotBlank() && r.sha256 != null && r.vtResult == null) VirusTotal.lookup(this, key, r.sha256!!)?.let { Scanner.applyVt(r, it) }
-            EventLog.add(this, "APK descargado: ${f.name} → ${r.label} — riesgo ${r.score}/100" + (r.verified?.let { " · firma oficial de $it" } ?: ""))
-            report(r, "Archivo ${f.name} (aún sin instalar: bórralo)")
+            val isApk = f.name.endsWith(".apk", true)
+            val hit = FileScanner.check(this, f)
+            val r = hit?.report
+            if (hit == null) {
+                if (isApk) EventLog.add(this, "APK descargado: ${f.name} — sin señales de riesgo")
+                return
+            }
+            if (r != null) {
+                val key = Prefs.vtKey(this)
+                if (r.threat == null && key.isNotBlank() && r.sha256 != null && r.vtResult == null) VirusTotal.lookup(this, key, r.sha256!!)?.let { Scanner.applyVt(r, it) }
+                EventLog.add(this, "APK descargado: ${f.name} → ${r.label} — riesgo ${r.score}/100" + (r.verified?.let { " · firma oficial de $it" } ?: ""))
+            }
+            val threat = r?.threat ?: hit.threat
+            if (threat != null && Prefs.bool(this, "auto_quarantine", true) && Quarantine.add(this, f, threat)) {
+                Notify.alert(this, "🛑 MALWARE en cuarentena: ${f.name}", "$threat. ${hit.why} El archivo se ha movido a la cuarentena de Centinela, donde no puede hacer daño; puedes eliminarlo o restaurarlo en la pestaña Archivos.", tab = 5)
+                return
+            }
+            FileScanner.remember(this, hit)
+            if (r != null) report(r, "Archivo ${f.name} (aún sin instalar: bórralo)", 5)
+            else Notify.alert(this, (if (threat != null) "🛑 MALWARE: " else "⚠ Archivo sospechoso: ") + f.name, hit.why, info = threat == null, tab = 5)
         } catch (_: Throwable) {}
     }
 
@@ -391,6 +404,11 @@ class MaintJob : JobService() {
             val res = ScanRunner.run(ctx) ?: return
             Prefs.set(ctx, "last_scan", res.time)
             ScanRunner.vtPass(ctx, res, 12)
+            if (MonitorService.canReadFiles(ctx)) try {
+                val fs = FileScanner.scan(ctx, full = false)
+                if (fs.hits.any { it.level == 2 }) Notify.alert(ctx, "🛑 ${fs.hits.count { it.level == 2 }} archivo(s) peligroso(s) en tus descargas",
+                    fs.hits.filter { it.level == 2 }.take(3).joinToString("; ") { "${it.name}: ${it.threat ?: it.why.take(80)}" }, tab = 5)
+            } catch (_: Throwable) {}
             ScanRunner.addHistory(ctx, res, true)
             val old = prev?.apps?.filter { it.level == 2 }?.map { it.pkg }?.toSet() ?: emptySet()
             val fresh = res.apps.filter { it.level == 2 && it.pkg !in old && !(it.system && it.threat == null) }

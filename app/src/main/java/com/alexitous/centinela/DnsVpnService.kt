@@ -77,7 +77,7 @@ class DnsVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { shutdown(); stopSelf(); return START_NOT_STICKY }
-        val n = Notify.ongoing(this, "Escudo web activo", "Bloqueando dominios de phishing y malware")
+        val n = Notify.ongoing(this, "Escudo web activo", "Bloqueando phishing, malware y servidores de control")
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(2, n)
         } catch (_: Exception) {}
@@ -146,7 +146,7 @@ class DnsVpnService : VpnService() {
         val q = DnsPackets.parse(p, n) ?: return
         val name = q.name
         if (name != null && !isAllowed(name)) {
-            val fam = ThreatDb.c2Family(name)
+            val fam = ThreatDb.c2Info(name)
             if (fam != null || ThreatDb.domainBlocked(name)) {
                 write(DnsPackets.nxdomain(q), q.src, q.sport, q.dst)
                 blocked(name, fam, q.src, q.sport, q.dst)
@@ -212,7 +212,8 @@ class DnsVpnService : VpnService() {
         synchronized(o) { try { o.write(p) } catch (_: Exception) {} }
     }
 
-    private fun blocked(name: String, family: String?, src: ByteArray, sport: Int, dst: ByteArray) {
+    private fun blocked(name: String, c2: ThreatDb.C2?, src: ByteArray, sport: Int, dst: ByteArray) {
+        val family = c2?.name
         Prefs.set(this, "blocked_count", Prefs.long(this, "blocked_count") + 1)
         val now = System.currentTimeMillis()
         synchronized(lastAlert) {
@@ -221,24 +222,39 @@ class DnsVpnService : VpnService() {
             lastAlert[name] = now
         }
         var app: String? = null
+        var pkg: String? = null
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val uid = getSystemService(ConnectivityManager::class.java).getConnectionOwnerUid(OsConstants.IPPROTO_UDP,
                     InetSocketAddress(InetAddress.getByAddress(src), sport), InetSocketAddress(InetAddress.getByAddress(dst), 53))
-                if (uid >= android.os.Process.FIRST_APPLICATION_UID) app = packageManager.getPackagesForUid(uid)?.firstOrNull()?.let { Scanner.labelOf(this, it) }
+                if (uid >= android.os.Process.FIRST_APPLICATION_UID) { pkg = packageManager.getPackagesForUid(uid)?.firstOrNull(); app = pkg?.let { Scanner.labelOf(this, it) } }
             }
         } catch (_: Throwable) {}
         val who = app?.let { " (pedido por $it)" } ?: ""
         synchronized(DnsVpnService::class.java) {
             val arr = Store.arr(this, "blocked.json")
-            arr.put(JSONObject().put("t", now).put("d", name).put("a", app ?: "").put("f", family ?: ""))
+            arr.put(JSONObject().put("t", now).put("d", name).put("a", app ?: "").put("f", family ?: "").put("l", c2?.label ?: ""))
             val trimmed = JSONArray(); for (i in maxOf(0, arr.length() - 80) until arr.length()) trimmed.put(arr.get(i))
             Store.write(this, "blocked.json", trimmed.toString())
         }
-        if (family != null) Notify.alert(this, "🛑 Conexión a servidor de STALKERWARE bloqueada",
+        // si se sabe qué app lo pidió (y no es un navegador, donde basta con pulsar un enlace), queda anotado para el análisis de apps
+        if (c2 != null && c2.infection && pkg != null && !isBrowser(pkg)) synchronized(DnsVpnService::class.java) {
+            val o = Store.obj(this, "netioc.json")
+            o.put(pkg, JSONObject().put("t", now).put("d", name).put("n", c2.name).put("l", c2.label))
+            Store.write(this, "netioc.json", o.toString())
+        }
+        if (c2 != null && c2.type == "stalker") Notify.alert(this, "🛑 Conexión a servidor de STALKERWARE bloqueada",
             "El móvil intentó contactar con $name, servidor del programa espía «$family»$who. Es muy probable que lo tengas instalado: analiza el móvil.", tab = 2)
+        else if (c2 != null && c2.infection) Notify.alert(this, "🛑 Conexión a servidor de MALWARE bloqueada",
+            "El móvil intentó contactar con $name, servidor de control del ${c2.label} «$family»$who. Si no acabas de pulsar un enlace, es probable que haya una app infectada: analiza el móvil.", tab = 2)
+        else if (c2 != null) Notify.alert(this, "🛡 Web de apps falsas bloqueada", "$name reparte malware (${c2.name})$who. No instales nada que venga de ahí.", info = true, tab = 2)
         else Notify.alert(this, "🛡 Sitio peligroso bloqueado", "$name está en las listas de phishing/malware$who. Si es un error puedes permitirlo en la pestaña Web.", info = true, tab = 2)
     }
+
+    private fun isBrowser(pkg: String): Boolean = try {
+        packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), 0)
+            .any { it.activityInfo?.packageName == pkg }
+    } catch (_: Throwable) { false }
 
     companion object {
         @Volatile var running = false

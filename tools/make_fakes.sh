@@ -19,6 +19,7 @@ mk() { # nombre paquete etiqueta cuerpo-de-application permisos
 </manifest>
 XML
   "$BT/aapt2" link -o "$TMP/u.apk" --manifest "$TMP/AndroidManifest.xml" -I "$JAR"
+  if [ -n "${DEX:-}" ]; then python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1],'a',zipfile.ZIP_STORED).writestr('classes.dex', sys.argv[2])" "$TMP/u.apk" "$DEX"; fi
   "$BT/zipalign" -f 4 "$TMP/u.apk" "$TMP/a.apk"
   "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$OUT/$name.apk" "$TMP/a.apk"
   rm -f "$OUT/$name.apk.idsig"
@@ -40,4 +41,10 @@ mk banker com.seguridad.cliente.app "BBVA Seguridad" '
 # 4) app normal e inofensiva (control: no debe alertar como alta)
 mk normal com.ejemplo.linterna "Linterna" '
     <activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity>' ""
-rm -rf "$TMP"; ls -la "$OUT"
+# 5) «juego» con una carga de control remoto dentro (solo las cadenas que busca la regla: no es código ejecutable)
+DEX='dex-falso Lcom/metasploit/stage/Payload; Lcom/metasploit/stage/MainService;' mk payload com.juegos.gratis.mod "Juego Gratis MOD" '
+    <activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity>' "$(P INTERNET)"
+# 6) app disfrazada de documento y archivo de prueba EICAR (inofensivo por definición)
+cp "$OUT/banker.apk" "$OUT/factura.pdf"
+printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD' '-ANTIVIRUS-TEST-FILE!$H+H*' > "$OUT/eicar.com"
+rm -rf "$TMP"; ls -la "$OUT"; sha256sum "$OUT/eicar.com"

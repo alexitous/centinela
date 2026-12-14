@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Generar y publicar
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", ABUSE_CH_KEY: "${{ secrets.ABUSE_CH_KEY }}" }
         run: |
           mkdir -p prev && gh release download db -D prev || true
           PREV_DIR=prev python3 tools/build_db.py db

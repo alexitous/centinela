@@ -19,7 +19,7 @@ jobs:
       - name: Pruebas unitarias
         run: gradle testDebugUnitTest --no-daemon
       - name: Base de amenazas al día (si falla se usa la del repositorio)
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", ABUSE_CH_KEY: "${{ secrets.ABUSE_CH_KEY }}" }
         run: |
           mkdir -p prev && gh release download db -D prev --repo "$GITHUB_REPOSITORY" || true
           if PREV_DIR=prev python3 tools/build_db.py "$RUNNER_TEMP/db"; then cp "$RUNNER_TEMP"/db/* app/src/main/assets/db/; fi
@@ -36,4 +36,4 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release delete latest -y --cleanup-tag || true
-          gh release create latest Centinela.apk --latest -t "Centinela v2.0.${{ github.run_number }}" -n "APK firmada. Descarga Centinela.apk e instálala."
+          gh release create latest Centinela.apk --latest -t "Centinela v3.0.${{ github.run_number }}" -n "APK firmada. Descarga Centinela.apk e instálala."
