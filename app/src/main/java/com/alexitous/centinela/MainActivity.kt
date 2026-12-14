@@ -823,7 +823,7 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(smallButton("Eliminar para siempre", LVL[2]) { Quarantine.delete(this, q.id); show(keepScroll = true) })
             row.addView(smallButton("Restaurar") { AlertDialog.Builder(this).setTitle("¿Restaurar «${q.name}»?").setMessage("Volverá a ${q.path} y Centinela dejará de señalarlo. Hazlo solo si estás seguro de que es un falso positivo.")
-                .setPositiveButton("Sí, restaurar") { _, _ -> thread { val r = Quarantine.restore(this, q.id); post { toast(if (r != null) "Restaurado en ${r.parent}" else "No se pudo restaurar"); show(keepScroll = true) } } }.setNegativeButton("Cancelar", null).show() })
+                .setPositiveButton("Restaurar archivo") { _, _ -> thread { val r = Quarantine.restore(this, q.id); post { toast(if (r != null) "Restaurado en ${r.parent}" else "No se pudo restaurar"); show(keepScroll = true) } } }.setNegativeButton("Cancelar", null).show() })
             qc.addView(row)
             content.addView(qc)
         }

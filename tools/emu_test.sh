@@ -88,7 +88,7 @@ adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/Download/a
 $UI shot 14_apk_archivo; $UI dump > out/ui_apk.txt; adb shell input keyevent BACK
 # restaurar de la cuarentena: el archivo vuelve a su sitio y no se vuelve a apartar
 $UI tap "Archivos"; sleep 2; $UI shot 15_archivos_final
-$UI scrolltap "Restaurar"; sleep 2; $UI shot 16_restaurar; $UI tap "Sí, restaurar"; sleep 8
+$UI scrolltap "Restaurar"; sleep 2; $UI shot 16_restaurar; $UI tap "Restaurar archivo"; sleep 8
 $UI shot 17_restaurado
 adb shell ls -la /sdcard/Download/ > out/descargas_3.txt 2>&1
 adb shell run-as $P ls -la files/quarantine > out/cuarentena.txt 2>&1
